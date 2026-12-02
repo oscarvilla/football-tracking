@@ -74,6 +74,18 @@ ParsedMatch
 
 Whatever reader fills it, transform runs the same code.
 
+### Player positions: kloppy's mapping + the DFL codes it misses
+kloppy translates DFL's `PlayingPosition` codes (`IVL`, `DMR`, `STZ`…) into
+its `PositionType`, but its table misses six codes used in the IDSSE
+matches: `DMZ`, `IVZ`, `HL`, `HR`, `LM`, `RM` (17 player entries across the 7
+matches). These came out as `Unknown`, e.g. J. Geis (`DMZ`, central
+defensive midfielder). `_dfl_positions` fills them from
+`DFL_POSITIONS_MISSING_IN_KLOPPY`. `HL`/`HR` are DFL's *halblinks /
+halbrechts*: left / right central midfielders. The raw code is kept as
+`provider_position`, and an unseen code stays `Unknown` visibly rather than
+being guessed. Bench players who never came on have no code at all. The
+proper long-term fix is adding these codes to kloppy itself.
+
 ### Two readers, one output (`--reader`)
 | Reader | How | J03WPY, 5 fps | J03WPY, 25 fps |
 |---|---|---|---|
@@ -152,7 +164,7 @@ more for what comes next: pitch control needs velocities at the native rate.
 
 | Table | Grain (one row =) | Key columns |
 |---|---|---|
-| `players` | player | player_id, team (home/away), name, position |
+| `players` | player | player_id, team (home/away), name, position, provider_position (raw DFL code) |
 | `frames` | frame | period_id, frame_id, time_s, ball_alive, possession (raw flag), possession_phase, time_since_switch_s, ball_x/y/z |
 | `positions` | player × frame | period_id, frame_id, player_id, team, x, y, vx, vy, speed |
 | `events` | event | event_type, time_s, team, player_id, x, y, end_x, end_y, result |

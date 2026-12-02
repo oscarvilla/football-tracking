@@ -55,13 +55,13 @@ can later be joined (e.g. "where was everyone when this pass was played?").
 """
 
 from array import array
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from kloppy import sportec
-from kloppy.domain import EventDataset, Ground, Orientation, Team, TrackingDataset
+from kloppy.domain import EventDataset, Ground, Orientation, PositionType, Team, TrackingDataset
 
 # kloppy internals, used so the streaming reader reads the match information
 # exactly the way kloppy's own tracking reader does. uv.lock pins the kloppy
@@ -74,6 +74,19 @@ COORDINATES = "secondspectrum"
 ORIENTATION = Orientation.STATIC_HOME_AWAY
 READERS = ("stream", "kloppy")
 
+# DFL PlayingPosition codes that kloppy's sportec mapping misses (they come out
+# as PositionType.Unknown). Found in the match information of the 7 IDSSE
+# matches: 17 player entries. HL / HR are DFL's "halblinks / halbrechts", the
+# left / right central midfielders of a midfield three or a diamond.
+DFL_POSITIONS_MISSING_IN_KLOPPY = {
+    "DMZ": PositionType.CenterDefensiveMidfield,
+    "IVZ": PositionType.CenterBack,
+    "HL": PositionType.LeftCentralMidfield,
+    "HR": PositionType.RightCentralMidfield,
+    "LM": PositionType.LeftMidfield,
+    "RM": PositionType.RightMidfield,
+}
+
 
 @dataclass
 class MatchMeta:
@@ -81,6 +94,10 @@ class MatchMeta:
     frame_rate: float  # frames per second of the provider feed
     pitch_length: float  # metres (x spans -length/2 .. +length/2)
     pitch_width: float  # metres (y spans -width/2 .. +width/2)
+    # player_id -> starting position name (kloppy PositionType name), with the
+    # DFL codes kloppy misses filled in; and the raw provider code, as is.
+    positions: dict[str, str | None] = field(default_factory=dict)
+    provider_positions: dict[str, str | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -114,6 +131,7 @@ def load_match(
         meta, tracking = _kloppy_sportec_tracking(meta_path, tracking_path, sample_rate, limit)
     else:
         raise ValueError(f"reader must be one of {READERS}, got {reader!r}")
+    meta.positions, meta.provider_positions = _dfl_positions(meta_path, meta.teams)
 
     events = None
     if event_path is not None:
@@ -124,6 +142,22 @@ def load_match(
         ).transform(to_orientation=ORIENTATION)
 
     return ParsedMatch(match_id=match_id, meta=meta, tracking=tracking, events=events)
+
+
+def _dfl_positions(meta_path: Path, teams: list[Team]) -> tuple[dict, dict]:
+    """Starting position per player: kloppy's, or ours where kloppy says Unknown.
+
+    Returns ({player_id: position name}, {player_id: raw DFL code}).
+    """
+    codes = {el.get("PersonId"): el.get("PlayingPosition") for el in etree.parse(str(meta_path)).iter("Player")}
+    names = {}
+    for team in teams:
+        for p in team.players:
+            pos = p.starting_position
+            if pos in (None, PositionType.Unknown):
+                pos = DFL_POSITIONS_MISSING_IN_KLOPPY.get(codes.get(p.player_id), pos)
+            names[p.player_id] = pos.name if pos is not None else None
+    return names, codes
 
 
 # ---- reader 1: kloppy (reference) -------------------------------------------

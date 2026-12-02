@@ -55,7 +55,9 @@ def build_players(meta: MatchMeta, match_id: str) -> pd.DataFrame:
                     "name": p.name,
                     "jersey_no": p.jersey_no,
                     "starting": p.starting,
-                    "position": p.starting_position.name if p.starting_position else None,
+                    # resolved in parse: kloppy's mapping + the DFL codes it misses
+                    "position": meta.positions.get(p.player_id),
+                    "provider_position": meta.provider_positions.get(p.player_id),
                 }
             )
     return pd.DataFrame(rows)

@@ -76,6 +76,40 @@ def test_stream_reader_matches_kloppy(sample_rate):
         pd.testing.assert_frame_equal(out["stream"][i], out["kloppy"][i], check_exact=False, rtol=0, atol=1e-9)
 
 
+def test_dfl_positions_fill_codes_kloppy_misses(tmp_path):
+    """DMZ (J. Geis) and HL are unknown to kloppy; LV is known and must stay kloppy's."""
+    from types import SimpleNamespace
+    from kloppy.domain import PositionType
+
+    from football_tracking.parse import _dfl_positions
+
+    meta = tmp_path / "meta.xml"
+    meta.write_text(
+        '<Root><Player PersonId="A" PlayingPosition="DMZ"/><Player PersonId="B" PlayingPosition="HL"/>'
+        '<Player PersonId="C" PlayingPosition="LV"/><Player PersonId="D" PlayingPosition="XYZ"/></Root>'
+    )
+    unknown = PositionType.Unknown
+    team = SimpleNamespace(players=[
+        SimpleNamespace(player_id="A", starting_position=unknown),
+        SimpleNamespace(player_id="B", starting_position=unknown),
+        SimpleNamespace(player_id="C", starting_position=PositionType.LeftBack),
+        SimpleNamespace(player_id="D", starting_position=unknown),
+    ])
+    names, codes = _dfl_positions(meta, [team])
+    assert names == {"A": "CenterDefensiveMidfield", "B": "LeftCentralMidfield",
+                     "C": "LeftBack", "D": "Unknown"}  # an unseen code stays Unknown, visibly
+    assert codes["A"] == "DMZ"
+
+
+def test_every_player_with_a_dfl_code_has_a_known_position(parsed):
+    """Bench players without a PlayingPosition stay Unknown (nothing to map);
+    everyone with a code must get a real position."""
+    players = transform.build_players(parsed.meta, "FIXTURE")
+    coded = players[players["provider_position"].notna()]
+    assert len(coded) > 0
+    assert (coded["position"] != "Unknown").all()
+
+
 # ---- Stage 3: transform ---------------------------------------------------
 
 def test_long_table_has_one_row_per_player_per_frame(tables):
