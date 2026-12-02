@@ -1,0 +1,59 @@
+# analysis/: one-off investigations
+
+These scripts are **not** pipeline stages. They answer a question once, and
+their findings went into `docs/PIPELINE.md`. Keep them so the findings can be
+reproduced.
+
+The laptop has only ~2–3.5 GB of free RAM. Run anything heavy under a memory cap
+**below** what `free -h` shows as available, so an overflow kills the script,
+not the laptop:
+
+```bash
+systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
+  uv run python analysis/<script>.py ...
+```
+
+## Scripts
+
+| Script | Question | Input |
+|---|---|---|
+| `extract25.py` | Get every frame (25 fps) without kloppy's memory cost. Streams the XML with `lxml.iterparse` | raw positions XML → `data/interim/<match>/{positions25,ball25}.parquet` |
+| `compare_fps.py` | Exercise 4: do physical metrics change between 5 and 25 fps? | interim parquet + `players.parquet` + the pipeline's 5 fps CSV |
+| `smoothing_diag.py` | Why not? Vary the smoothing window and the top-speed statistic | interim parquet + `players.parquet` |
+| `possession_diag.py` | How noisy is DFL's `BallPossession` flag? Do events share the tracking clock? | interim parquet + `players.parquet` + `events.parquet` |
+| `shape_by_spell.py` | Is flat line height caused by flag noise? | interim parquet + `players.parquet` |
+| `clock_scan.py` | Offset between event `time_s` and tracking `time_s` | interim parquet + `events.parquet` + `frames.parquet` |
+| `timeit.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed) | any command |
+
+Example:
+
+```bash
+uv run python analysis/extract25.py \
+  data/raw/idsse/DFL_04_03_positions_raw_observed_DFL-COM-000002_DFL-MAT-J03WPY.xml \
+  data/interim/J03WPY
+uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/players.parquet \
+  data/outputs/J03WPY/physical_summary_5fps.csv data/interim/J03WPY/fps_comparison.csv
+```
+
+## Findings (J03WPY, 2026-12-02)
+
+- **Memory, not frame rate, is the limit.** kloppy's sportec reader loads every
+  frame before applying `sample_rate`, so even a 5 fps parse needed > 2.5 GB.
+  Streaming the XML at 25 fps took 30 s and 0.75 GB.
+- **5 vs 25 fps:** outfield distance −0.1%, HSR −0.7%, sprint −1.5%, top
+  speed −0.2%. What matters is the derivative's time span (rolling mean + diff =
+  a secant over the window), not the frame rate. At equal spans the two rates agree
+  to within 0.1%.
+- **Smoothing bug:** `round(0.3 / 0.2)` = `round(1.4999…)` = 1 frame, so the
+  5 fps pipeline did not smooth at all.
+- **Top speed is a definition issue:** p99.9 is the speed held for 5.9 s of the
+  match, not the peak. DFL's own speed gives the same values.
+- **Possession flag:** 6 switches per live minute, median spell 3.8 s. Spells
+  < 2 s are 29% of spells but only 4% of live time. The flag matches the
+  nearest player in 79% of frames (93% when that player is < 1 m from the ball).
+- **Flat line height is not flag noise:** it is a composition effect.
+  Within every ball third, the line is 3–7 m higher in possession, but in
+  possession teams spend more time building up from their own third.
+- **Events vs tracking:** about 1 s clock offset (tracking frame 10000 is 1.01 s
+  after the kick-off event), 148 events out of time order, and 292 events
+  without a team (all 208 duels).
