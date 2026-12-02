@@ -31,6 +31,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `elastic_benchmark.py` | Does our copy of ELASTIC, fed with our tables, reproduce the paper? Also on raw DFL events | ELASTIC benchmark dir + `data/processed/<match>` + raw event (and meta) XML |
 | `pass_calibration.py` | Is pitch control a calibrated pass probability? Logged vs synced frames, logged vs tracked targets | `data/processed/<match>` (after a 25 fps pipeline run) |
 | `pass_calibration_multi.py` | Which recalibration generalises? Shift vs Platt, leave-one-match-out | `data/outputs/` with `passes.parquet` per match |
+| `pass_flight_time.py` | Does the ball's flight time improve the pass model? Hard and soft forms, nested leave-one-match-out | `data/processed/` (kick frames only) + `data/outputs/` |
 | `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
 Example:
@@ -89,6 +90,13 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
   leave-one-match-out, 5,814 passes): Platt a = 2.35, b = 0.95 gives held-out
   log loss 0.277 vs 0.327 for the fixed 1.275, better in 7 of 7 matches. Fitted
   values are stable (a 2.30-2.38, b 0.91-1.00). Adopted in `passes.calibrate`.
+- **Ball flight time** (`pass_flight_time.py`, 5,814 passes, v_ball and Platt
+  chosen on the other matches): the soft form (v_ball 12 m/s, chosen in 7 of 7
+  folds) lowers held-out log loss 0.277 -> 0.268 in every match, but AUC stays
+  at 0.931, Brier goes 0.085 -> 0.086, and passes > 45 m become more over-rated
+  (-5.1 pp vs -1.7). Not adopted. The long-pass miss is aerial balls: peak
+  ball_z > 2 m passes are over-rated by 2-9 pp at every length, ground passes
+  under-rated by 1.5-3 pp.
 - **Event sync on J03WMX / J03WN1:** 96.4% / 95.7% of starts and 94.5% /
   91.7% of receptions within 2 frames on raw DFL events.
 

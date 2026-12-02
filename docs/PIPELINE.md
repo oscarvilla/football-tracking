@@ -579,11 +579,50 @@ corrected was the timing error that sync removed. It stays in
 `physics/recalibration.py` as the original project's value for unsynced
 passes.
 
-**What is left: the ball.** The model asks who reaches the target first,
-not who gets there before the ball does. After calibration, passes of
-30–45 m are still completed 4 points less often than predicted, and
-goalkeepers' long kicks sit at the bottom of the player table. A ball
-flight-time term would be the next model improvement.
+**Tried and not adopted: the ball's flight time.** The model asks who
+reaches the target first, not who gets there before the ball does. A long
+ball takes ~3 s to land, and a player who is there earlier still has to
+wait for it. `analysis/pass_flight_time.py` tests two ways to add that, with
+`t_ball = length / v_ball`:
+
+- *hard*: each player's arrival is `max(tti, t_ball)`. Everyone who beats
+  the ball ties.
+- *soft*: the logistic starts from `max(earliest tti, t_ball)` instead of
+  the earliest tti. Players who beat the ball saturate towards full weight;
+  when the ball beats everyone it is the current model.
+
+`v_ball` and the Platt fit were chosen on six matches and scored on the
+seventh (nested leave-one-match-out, 5,814 passes):
+
+| Model | Log loss (held out) | Brier | ROC-AUC (pooled) |
+|---|---|---|---|
+| **current (no ball)** | 0.277 | **0.085** | **0.931** |
+| hard, v_ball 12–16 m/s | 0.273 | 0.087 | 0.929 |
+| soft, v_ball 12 m/s (chosen in 7 of 7 folds) | **0.268** | 0.086 | 0.931 |
+
+The soft form lowers log loss in every match: it makes fewer confident
+mistakes. But it ranks passes no better, its Brier is slightly worse, and
+passes over 45 m become *more* over-rated (−5.1 pp, from −1.7). Because
+`expected_pct` is an average of probabilities, that bias would make the
+players who play long balls (goalkeepers, centre-backs) look worse. The
+decision rule, set before running it, was "adopt only if log loss and AUC
+both improve", so the pipeline keeps the plain model.
+
+**What the long-pass miss really is: aerial balls.** Split by the ball's
+peak height in flight (`ball_z` from tracking), all 7 matches:
+
+| Length | Aerial (> 2 m): n, actual − predicted | Ground: n, actual − predicted |
+|---|---|---|
+| < 20 m | 539, −2.4 pp | 3,138, +1.5 pp |
+| 20–30 m | 289, −6.6 pp | 930, +2.7 pp |
+| 30–45 m | 335, −9.1 pp | 237, +3.2 pp |
+| > 45 m | 304, −3.1 pp | 19 (too few) |
+
+A ball in the air is a header or a duel at the landing spot, not a race to
+it, and the model only sees the race. Ground passes are slightly
+*under*-rated at every length. Length mostly stands in for height: long
+passes are aerial. This is the next model improvement (an aerial term in
+the calibration), not flight time.
 
 J03WPY:
 
@@ -690,6 +729,7 @@ own goal.
 | Passes: frames | Read at the synced kick and receive frames | At the logged time the ball is often already travelling | Synced vs logged: ROC-AUC 0.941 vs 0.854 |
 | Passes: target | Ball position at the receive frame | Where the ball really went (the original used logged/next-event locations) | Part of the AUC gain (0.854 → 0.909 with the target alone) |
 | Passes: probability | Platt scaling, `sigmoid(2.346·logit(p) + 0.952)` | Raw control is too flat as a probability; the original 1.275 shift was fitted on unsynced passes | Leave-one-match-out on 7 matches: log loss 0.277 vs 0.327 for 1.275, better in 7 of 7 |
+| Passes: no ball flight time | Not in the model | Tested: better log loss, but no better ranking, worse Brier, long passes more over-rated | `analysis/pass_flight_time.py`: soft form 0.268 vs 0.277 log loss, AUC 0.931 vs 0.931, Brier 0.086 vs 0.085 |
 | Passes: pressure | Opponent within 3 m at the kick | One stride: a convention, kept in `config.PRESSURE_RADIUS_M` | — |
 
 ### What J03WPY says
@@ -712,8 +752,10 @@ own goal.
 
 ### Open questions (not done yet)
 
-- **Ball flight time in the pass model:** long passes are still slightly
-  over-rated after calibration.
+- **Aerial passes in the pass model:** balls above 2 m in flight are
+  completed 2–9 points less often than predicted, ground passes 1.5–3
+  points more often. Flight time does not fix it (tested, not adopted). An
+  aerial flag (peak `ball_z`) in the calibration is the candidate.
 - **Findings on the other matches:** all 7 matches now run through the
   pipeline (outputs in `data/outputs/<match>/`), but the findings above
   are described for J03WPY only. A cross-match comparison is the natural
