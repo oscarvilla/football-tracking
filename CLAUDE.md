@@ -1,6 +1,6 @@
 # Working on this project with Claude Code
 
-## The owner wants to LEARN this codebase, not just get it written
+## The owner wants to UNDERSTAND this codebase, not just get it written
 - Before changing code, explain the plan in plain language: what changes, in
   which stage, and why. Wait for agreement on anything non-trivial.
 - Prefer small, reviewable steps (one function or one stage at a time) over
@@ -8,10 +8,11 @@
 - When introducing a new concept (pitch control, smoothing filters,
   possession phases, BigQuery partitioning...), explain the idea and the
   trade-offs before the code.
-- When a task is a good exercise, offer to let the owner write it first and
-  review it, instead of writing it for them.
+- No exercises: do the work, then explain the decisions and what each metric
+  means, so the owner can keep up with every component.
 - Keep the module docstrings and `docs/PIPELINE.md` in sync with the code.
-  They are the learning material.
+  They are the reference material; its "Decisions and metrics at a glance"
+  section must cover every metric and decision.
 
 ## Conventions
 - Stages: ingest → parse → transform → metrics. New logic goes in the stage it

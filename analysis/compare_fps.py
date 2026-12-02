@@ -1,4 +1,4 @@
-"""Exercise 4: physical metrics at 25 fps vs 5 fps, through the pipeline's own functions.
+"""Physical metrics at 25 fps vs 5 fps, through the pipeline's own functions.
 
 usage: python compare_fps.py <x25_dir> <players.parquet> <physical_summary_5fps.csv> <out_csv>
 """

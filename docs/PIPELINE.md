@@ -149,11 +149,11 @@ Other options kloppy offers: `BALL_OWNING_TEAM` (whoever has the ball attacks
 25 fps × ~95 min ≈ 140,000 frames × 23 objects ≈ 3.2 M positions. With the
 stream reader the full match takes 32 s and 1.5 GB, so **all frames is the
 default**. `--sample-rate 0.2` (5 fps) still works (26 s, 0.56 GB) when
-memory is tight. (Space control adds ~11 s at either rate: 47 s / 1.7 GB at
-25 fps, 41 s / 0.85 GB at 5 fps. Its shares agree within 0.1 points.) Parsing takes ~21 s either way: that's the time to scan
-370 MB of XML.
+memory is tight. Parsing takes ~21 s either way: that's the time to scan
+370 MB of XML. Space control adds ~11 s at either rate: 47 s / 1.7 GB at
+25 fps, 41 s / 0.85 GB at 5 fps, and its shares agree within 0.1 points.
 
-**Measured on J03WPY (Exercise 4, `analysis/compare_fps.py`):** 5 → 25 fps
+**Measured on J03WPY (`analysis/compare_fps.py`):** 5 → 25 fps
 changes outfield distance by −0.1%, HSR by −0.7%, sprint by −1.5% and top
 speed by −0.2%. DFL's own 25 fps speed column agrees with both. Curves *do*
 become straight lines between samples, but a runner barely curves in 0.2 s.
@@ -422,32 +422,71 @@ do.
 
 ---
 
-## Exercises (the best way to really own this)
+## Decisions and metrics at a glance
 
-Do them in order, in a notebook (`uv run --with jupyterlab jupyter lab`, or VS Code with the
-project's `.venv` as kernel), reading from `data/processed/J03WPY/`.
+A summary to keep up with the project: what each output means, and why each
+component works the way it does. The sections above have the full reasoning.
+Numbers are from J03WPY.
 
-1. **Grain check.** Load `positions.parquet`. How many rows per frame? Why not
-   always 22?
-2. **Orientation.** Average `x` per player. Do home defenders come out negative
-   and away defenders positive? Now skip the rotation (in a notebook, call
-   `parse._stream_sportec_tracking` and stop before `_to_static_home_away`)
-   and repeat. What happens to the centre backs?
-3. **Smoothing.** Re-run `add_kinematics` with `smoothing_s=0` and `=1.0`.
-   How do top speed and total distance change? Which would you trust?
-4. **Sample rate.** Run the pipeline with `--sample-rate 0.2` and with all
-   frames. Compare km per player. Explain the difference.
-5. **Join events to tracking.** For every `PASS` in `events`, find the nearest
-   frame by `period_id` + `time_s` and count how many opponents were within 5 m
-   of the passer. That's your first "pressure" metric.
-6. **Draw a control surface.** For one frame, build a `PlayerBatch` with
-   `space_control.player_batches`, compute
-   `physics.pitch_control.control_surface(build_pitch_grid(105, 68), batch)`
-   (take frame 0 of each field), reshape `team_a_control` to (69, 106) and
-   draw it with `imshow` under `plots.plot_frame`. Then set every velocity to
-   0 and draw it again: where does movement change who owns the space?
-6. **Second match.** Run `--match J03WMX` (Köln vs Bayern). Compare Bayern's
-   line height with Düsseldorf's. Is it what you'd expect?
+### What the numbers mean
 
-Exercise 5 is the bridge to the next big step (pitch control / pressure
-models).
+| Output | One row = | Column | Meaning |
+|---|---|---|---|
+| `physical_summary.csv` | player | `distance_km`, `km_per_90` | Distance covered; per 90 min so substitutes compare with starters. Elite outfield: ~10–12 km per match |
+| | | `hsr_m`, `sprint_m` | Metres above 19.8 km/h (high-speed running) and above 25.2 km/h (sprinting) |
+| | | `top_speed_kmh` | Highest average speed over any full second. Elite: ~30–35 km/h |
+| `team_shape_summary.csv` | team × phase | `width` | Spread across the pitch, 10th–90th percentile of y (m) |
+| | | `length` | Deepest to most advanced outfield player (m) |
+| | | `line_height` | Own goal line → deepest outfield player: how high the defensive line is (m) |
+| | | `centroid_x` | Average distance of the outfield players from their own goal (m) |
+| `team_shape_by_third.csv` | team × phase × ball third | `share_pct` | Share of that team's phase spent with the ball in that third |
+| `space_control_summary.csv` | team × phase × zone | `control_pct` | % of that zone the team would reach first. Home + away = 100 in the same area |
+| `space_control_by_ball_third.csv` | team × phase × ball third × zone | `control_pct` | The same, split by where the ball is |
+
+`phase` is `in_possession` / `out_of_possession` from `possession_phase`.
+`ball_third` and `zone` are seen from the team: `defensive` = nearest its
+own goal.
+
+### Why each component works the way it does
+
+| Component | Decision | Why | Evidence |
+|---|---|---|---|
+| Ingest | Raw XML is downloaded once and never edited | Every result can be rebuilt from the same input | — |
+| Parse: reader | Our own streaming XML reader (`--reader stream`) | kloppy loads every frame into memory before sampling (> 3 GB) | Identical output to kloppy (max diff 1.8e-14 m); full match in 1.5 GB |
+| Parse: coordinates | Metres, centre spot = (0, 0) | Distances and speeds read directly in metres | — |
+| Parse: orientation | Home attacks +x in **both** halves | Without it teams swap ends at half time, and "how high is the line" would mix two directions | `test_orientation_is_static` |
+| Parse: positions | Fill the DFL codes kloppy maps to Unknown (DMZ, IVZ, HL, HR, LM, RM) | Team shape excludes goalkeepers by position, and summaries group by it | No coded player is Unknown in any of the 7 matches |
+| Frame rate | All 25 fps by default | It fits in memory now; 5 fps (`--sample-rate 0.2`) stays as a fallback | 5 vs 25 fps: distance −0.1%, top speed −0.2% |
+| Tables | Long format, one stated grain per table | "Per player" is a `groupby`; the schema doesn't change with the roster | J03WPY: 22 rows per frame in every frame (only players on the pitch) |
+| Velocity | Smooth over 0.3 s, then differentiate | Differentiating amplifies tracking noise; the result depends on the time span, not the frame rate | `smoothing_window` rounds halves up: the old `round(0.3/0.2)` = 1 frame skipped smoothing at 5 fps |
+| Velocity gaps | NaN velocity across gaps; drop speeds > 45 km/h | A substitution gap would otherwise look like a sprint | `test_kinematics_does_not_invent_sprint_across_gap` |
+| Possession | A change counts only if the new team keeps the ball ≥ 1 s | 11% of switches are sub-second A→B→A blips, mostly contested duels | `analysis/possession_diag.py` |
+| Top speed | Peak of the 1 s rolling mean | The 99.9th percentile measured a speed held ~6 s in total, ~2 km/h lower | Median 30.9 km/h, within 0.04 km/h of DFL's own speed |
+| Team shape | Goalkeeper excluded; frames with < 9 outfield players dropped | The keeper would define "line height"; red cards distort shape | — |
+| Ball-third split | Report shape and control per ball third too | Pooled in/out averages mix thirds (Simpson's paradox) | Line height is the same in/out overall but 3–7 m higher in possession within every third |
+| Space control: model | Physics pitch control (reaction, acceleration, top speed), JAX | Who reaches each point first, with movement taken into account | 61 engine tests copied with the code |
+| Space control: players | Same speed/acceleration/reaction for everyone | No per-player fit yet: control reflects positions and movement | — |
+| Space control: sampling | One frame per second of live play | Control changes slowly | 1 s vs 0.2 s: ≤ 0.3 points; 11 s instead of 52 s |
+| Space control: no recalibration | The 1.275 bias is for pass probabilities | On symmetric space control it would favour home | — |
+
+### What J03WPY says
+
+- **Physical:** distances and top speeds land in elite ranges, so the parse,
+  units and smoothing are trustworthy.
+- **Shape:** within every ball third, both teams hold a higher line in
+  possession. The plain average hides it because teams in possession spend
+  more time building up from deep.
+- **Space:** a team controls ~7 points more of the pitch in possession,
+  10–13 points within each ball third. Düsseldorf (home) controlled 5–9
+  points more than Nürnberg in every phase and third.
+
+### Open questions (not done yet)
+
+- **Events ↔ tracking sync:** event clocks are ~1 s off the tracking clock
+  (`analysis/clock_scan.py`). Syncing them unlocks pass-level metrics: pressure
+  on the passer, and pass-success probability from pitch control +
+  recalibration.
+- **Other matches:** everything above is one match. Running the other six
+  (e.g. J03WMX, Köln vs Bayern) would show which findings generalise.
+- **Per-player speed in space control:** use each player's `top_speed_kmh`
+  as `v_max` and see how much the shares move.

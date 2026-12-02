@@ -7,7 +7,7 @@ TRACAB tracking at 25 fps, CC-BY 4.0) and built on
 Metrica) can be plugged in later.
 
 **Start here → [`docs/PIPELINE.md`](docs/PIPELINE.md)**: how each stage works,
-why each decision was made, and exercises.
+why each decision was made, and what each metric means.
 
 ## Quickstart (laptop)
 

@@ -18,7 +18,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | Script | Question | Input |
 |---|---|---|
 | `extract25.py` | Get every frame (25 fps) without kloppy's memory cost. Streams the XML with `lxml.iterparse` | raw positions XML → `data/interim/<match>/{positions25,ball25}.parquet` |
-| `compare_fps.py` | Exercise 4: do physical metrics change between 5 and 25 fps? | interim parquet + `players.parquet` + the pipeline's 5 fps CSV |
+| `compare_fps.py` | Do physical metrics change between 5 and 25 fps? | interim parquet + `players.parquet` + the pipeline's 5 fps CSV |
 | `smoothing_diag.py` | Why not? Vary the smoothing window and the top-speed statistic | interim parquet + `players.parquet` |
 | `possession_diag.py` | How noisy is DFL's `BallPossession` flag? Do events share the tracking clock? | interim parquet + `players.parquet` + `events.parquet` |
 | `shape_by_spell.py` | Is flat line height caused by flag noise? | interim parquet + `players.parquet` |
