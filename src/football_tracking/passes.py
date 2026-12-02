@@ -14,12 +14,15 @@ Per pass, at the KICK frame:
                    as space control) at the point where the ball was received
                    or intercepted (the ball position at the receive frame).
                    "If the ball goes there, who gets there first?"
-    p_success      control_at_target recalibrated: sigmoid(logit(p) + 1.275).
-                   Read as a pass probability, raw pitch control is
-                   under-confident: real passes are completed more often than
-                   it predicts. The original pitch_control project fitted
-                   this one shift on 9 matches. See analysis/pass_calibration.py
-                   for how it holds on synced passes.
+    p_success      control_at_target calibrated as a pass probability:
+                   sigmoid(2.346 * logit(p) + 0.952)  (``calibrate``).
+                   Raw control is too flat as a probability: passes it rates
+                   0.6 succeed less often than that, passes it rates 0.85 more.
+                   The SLOPE sharpens the curve, the SHIFT moves it up. Both
+                   were fitted on 5,814 synced passes of 7 matches and checked
+                   match by match (analysis/pass_calibration_multi.py). The
+                   original project's shift-only 1.275 was fitted on
+                   unsynced passes and now overshoots.
 
 The label is ``completed``: True for a COMPLETE pass, False for INCOMPLETE
 (the opponent won it). Passes that went OUT are kept but not labelled, as in
@@ -35,9 +38,8 @@ import jax
 import numpy as np
 import pandas as pd
 
-from football_tracking.config import PRESSURE_RADIUS_M
+from football_tracking.config import PASS_CALIBRATION_SHIFT, PASS_CALIBRATION_SLOPE, PRESSURE_RADIUS_M
 from football_tracking.physics.pitch_control import control_at_point
-from football_tracking.physics.recalibration import PASS_RECALIBRATION_BIAS, recalibrate_probability
 from football_tracking.space_control import player_batches
 
 FPS = 25.0
@@ -47,6 +49,18 @@ FPS = 25.0
 def _control_at(points, batch):
     """Home's control at points[i] for the frame in batch[i] (vmap over passes)."""
     return jax.vmap(control_at_point)(points, batch)
+
+
+def calibrate(control, slope: float = PASS_CALIBRATION_SLOPE, shift: float = PASS_CALIBRATION_SHIFT):
+    """Pitch control -> pass-success probability: sigmoid(slope * logit(p) + shift).
+
+    Platt scaling: a logistic regression on the log-odds of the raw value. It
+    is monotonic (a pass rated safer stays safer, so ROC-AUC is unchanged) and
+    stays strictly inside (0, 1). p is clipped away from 0 and 1 first, where
+    the log-odds are infinite.
+    """
+    p = np.clip(np.asarray(control, dtype=float), 1e-6, 1 - 1e-6)
+    return 1 / (1 + np.exp(-(slope * np.log(p / (1 - p)) + shift)))
 
 
 def passing_team_control(passes: pd.DataFrame, positions: pd.DataFrame,
@@ -104,8 +118,7 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
     p = p.join(pressure_on_passer(p, positions), on="event_id")
     p["under_pressure"] = p["nearest_opponent_m"] <= PRESSURE_RADIUS_M
     p["control_at_target"] = passing_team_control(p, positions, "kick_frame_id", "end_x", "end_y")
-    p["p_success"] = np.asarray(recalibrate_probability(p["control_at_target"].to_numpy(), PASS_RECALIBRATION_BIAS),
-                                dtype=float)  # JAX computes in float32
+    p["p_success"] = calibrate(p["control_at_target"].to_numpy())  # NaN stays NaN
 
     cols = ["match_id", "event_id", "period_id", "team", "player_id", "receiver_player_id", "spadl_type",
             "result", "completed", "kick_frame_id", "receive_frame_id", "start_x", "start_y", "end_x", "end_y",

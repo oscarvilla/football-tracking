@@ -27,7 +27,7 @@ def test_pressure_is_the_nearest_opponent_and_the_count_within_the_radius():
 def test_control_at_a_point_halfway_between_two_players_is_one_half_for_either_team():
     """One home player at x=-5, one away player at x=+5, nobody moving: the
     centre spot is a dead heat, so the passing team's control there is 0.5,
-    whichever team passes. And p_success = sigmoid(logit(0.5) + 1.275) = sigmoid(1.275)."""
+    whichever team passes."""
     pos = _positions(5, [("H1", "home", -5, 0), ("A1", "away", 5, 0)])
     two = pd.DataFrame({"period_id": [1, 1], "f": [5, 5], "x": [0.0, 0.0], "y": [0.0, 0.0],
                         "team": ["home", "away"]})
@@ -80,3 +80,15 @@ def test_pass_summary_compares_completion_with_the_model():
     assert row["expected_pct"] == pytest.approx(60.0)
     assert row["above_expected_pp"] == pytest.approx(-10.0)
     assert row["under_pressure_pct"] == pytest.approx(50.0)
+
+
+def test_calibration_is_platt_scaling_of_the_log_odds():
+    """logit(0.5) = 0, so a dead heat maps to sigmoid(shift). The curve is
+    monotonic, stays inside (0, 1) and keeps NaN as NaN."""
+    shift, slope = 0.952, 2.346
+    got = passes.calibrate([0.5, 0.0, 1.0, np.nan, 0.2, 0.8])
+    assert got[0] == pytest.approx(1 / (1 + np.exp(-shift)))
+    assert 0 < got[1] < got[4] < got[0] < got[5] < got[2] < 1
+    assert np.isnan(got[3])
+    # p = 0.8: logit = ln 4 = 1.386 -> sigmoid(2.346 * 1.386 + 0.952) = 0.983
+    assert got[5] == pytest.approx(1 / (1 + np.exp(-(slope * np.log(4) + shift))))

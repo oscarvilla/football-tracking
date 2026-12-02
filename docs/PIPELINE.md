@@ -317,6 +317,10 @@ frames for them, against 96.5% for ELASTIC.
 | authors' corrected list (1,202) | 96.3% (paper, 3 matches: 96.5%) | 95.1% (paper: 95.2%) | 0.6% |
 | DFL's raw events, as in the pipeline (1,131 shared) | 96.1% | 93.4% | 0.5% |
 
+The other two hand-timed matches agree. On DFL's raw events, J03WMX gives
+96.4% / 94.5% and J03WN1 gives 95.7% / 91.7% (starts / receptions within
+2 frames).
+
 **What lands in `events`** (grain unchanged: one row per event). The new
 columns are NaN for events ELASTIC doesn't handle: cards, substitutions,
 DFL's `Delete` records, duel summaries (`TacklingGame`) and kloppy's
@@ -511,8 +515,8 @@ Per pass (`passes.parquet`, one row per synced DFL `PASS` event):
 - **Pass probability:** `control_at_target` is the passing team's pitch
   control at the kick frame, at the point where the ball was received or won.
   It is the same physics model as space control: "if the ball goes there,
-  who gets there first?" `p_success` is that value recalibrated,
-  `sigmoid(logit(p) + 1.275)`.
+  who gets there first?" `p_success` is that value calibrated as a
+  probability, `sigmoid(2.346 · logit(p) + 0.952)` (see below).
 - **Label:** `completed` is True for COMPLETE and False for INCOMPLETE (an
   opponent won it). OUT passes are kept but unlabelled, because nobody won them.
 
@@ -550,33 +554,63 @@ mistakes; a coin flip scores 0.693. Read the table this way:
 - **The shape is off, not just the level.** With 1.275, passes rated 50–70%
   were completed only 27% of the time, while passes rated above 80% were
   completed *more* often than predicted. A curve that is too flat calls for
-  a slope as well as a shift (Platt scaling, `sigmoid(a·logit(p) + b)`).
-  In-sample on this match, a = 2.25 and b = 1.10 lower log loss to 0.256.
-  That is two parameters fitted on the passes they are scored on, so the
-  pipeline keeps 1.275 until a multi-match fit validates it.
-- **A likely cause:** the model has no ball. It asks who reaches the target
-  first, not who gets there before the ball does. A long ball spends 2–3 s
-  in the air while defenders close in, so long passes look safer than they
-  are. Goalkeepers' long kicks sit at the bottom of the player table (e.g.
-  48.6% completed vs 75.1% expected).
+  a slope as well as a shift.
+
+**The calibration we use: Platt scaling, checked across all 7 matches.**
+`p_success = sigmoid(a · logit(p) + b)` is a logistic regression on the
+log-odds of the raw control. The slope `a` sharpens the curve and the shift
+`b` moves it. It is monotonic, so the ranking (ROC-AUC) is untouched.
+`analysis/pass_calibration_multi.py` fits it on six matches and scores it on
+the seventh, for each match in turn (5,814 synced, labelled passes):
+
+| Candidate | Log loss (held out) | Brier | Mean predicted (actual 79.9%) | Better than fixed 1.275 in |
+|---|---|---|---|---|
+| raw pitch control | 0.374 | 0.115 | 66.7% | — |
+| shift 1.275 (original project, unsynced) | 0.327 | 0.107 | 84.4% | — |
+| shift refitted on synced passes | 0.318 | 0.099 | 79.9% | 7 of 7 matches |
+| **slope + shift (Platt)** | **0.277** | **0.085** | 79.9% | **7 of 7 matches** |
+
+The fitted values barely move between folds (slope 2.30–2.38, shift
+0.91–1.00). Fitted on all seven they are a = 2.346 and b = 0.952, kept in
+`config.PASS_CALIBRATION_SLOPE` / `_SHIFT`. On held-out passes, predicted
+and actual completion agree within ~7 points in every probability band. The
+original 1.275 now overshoots (84% predicted vs 80% actual): part of what it
+corrected was the timing error that sync removed. It stays in
+`physics/recalibration.py` as the original project's value for unsynced
+passes.
+
+**What is left: the ball.** The model asks who reaches the target first,
+not who gets there before the ball does. After calibration, passes of
+30–45 m are still completed 4 points less often than predicted, and
+goalkeepers' long kicks sit at the bottom of the player table. A ball
+flight-time term would be the next model improvement.
 
 J03WPY:
 
 | team | passes | completion | expected | above expected | under pressure |
 |---|---|---|---|---|---|
-| home (Düsseldorf) | 577 | 85.8% | 87.1% | −1.3 pp | 32.1% |
-| away (Nürnberg) | 276 | 73.9% | 79.7% | −5.8 pp | 43.8% |
+| home (Düsseldorf) | 577 | 85.8% | 84.1% | +1.7 pp | 32.1% |
+| away (Nürnberg) | 276 | 73.9% | 72.9% | +1.0 pp | 43.8% |
 
-Nürnberg passed half as often, more often under pressure, and completed
-fewer passes than the situations suggest.
+Nürnberg passed half as often and more often under pressure. Its lower
+completion is explained by harder situations, not worse passing: both teams
+are within 2 points of the model. With the old 1.275 shift, Nürnberg looked
+5.8 points *below* expectation. That was the miscalibration talking. Across
+all 7 matches every team is within ±3 points. The calibration was fitted on
+these matches, so team averages near zero are partly by construction.
+Individual players differ more: on J03WPY, from +13.9 pp (Nürnberger, a
+left back) to −13.5 pp (Mathenia, a goalkeeper, with long kicks the model
+still over-rates).
 
-Tests (`tests/test_passes.py`) check four things:
+Tests (`tests/test_passes.py`) check five things:
 - pressure: nearest opponent and the count within 3 m;
 - control halfway between two players is 0.5 for either team;
 - control at a player's feet against an opponent 10 m away is 0.981, matching
   a hand calculation of the two arrival times;
 - start, end, length and labels on a two-pass clip, and the summary
-  arithmetic.
+  arithmetic;
+- the calibration: a dead heat (0.5) maps to `sigmoid(b)`, the curve is
+  monotonic and NaN stays NaN.
 
 ---
 
@@ -618,7 +652,7 @@ Numbers are from J03WPY.
 | `space_control_summary.csv` | team × phase × zone | `control_pct` | % of that zone the team would reach first. Home + away = 100 in the same area |
 | `space_control_by_ball_third.csv` | team × phase × ball third × zone | `control_pct` | The same, split by where the ball is |
 | `passes.parquet` | synced pass | `nearest_opponent_m`, `under_pressure` | Pressure on the passer at the kick frame (opponent within 3 m) |
-| | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = recalibrated (1.275) pass probability |
+| | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = that, calibrated as a pass probability (Platt, fitted on 7 matches) |
 | `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
 | `events.parquet` | event | `synced_frame_id` | The tracking frame of the actual touch (ELASTIC). Join to `frames`/`positions` on it, never on the logged `time_s` |
 | | | `receive_frame_id` | For passes and other kicks: the frame the next player received the ball |
@@ -655,7 +689,7 @@ own goal.
 | Event sync: frame rate | Only at 25 fps | Its windows are counted in frames | — |
 | Passes: frames | Read at the synced kick and receive frames | At the logged time the ball is often already travelling | Synced vs logged: ROC-AUC 0.941 vs 0.854 |
 | Passes: target | Ball position at the receive frame | Where the ball really went (the original used logged/next-event locations) | Part of the AUC gain (0.854 → 0.909 with the target alone) |
-| Passes: probability | Recalibrate with the multi-match 1.275 bias | Fitted on 9 matches; a one-match refit would overfit | Log loss 0.360 → 0.295; best in-sample bias 1.025, Platt slope 2.25 (not adopted) |
+| Passes: probability | Platt scaling, `sigmoid(2.346·logit(p) + 0.952)` | Raw control is too flat as a probability; the original 1.275 shift was fitted on unsynced passes | Leave-one-match-out on 7 matches: log loss 0.277 vs 0.327 for 1.275, better in 7 of 7 |
 | Passes: pressure | Opponent within 3 m at the kick | One stride: a convention, kept in `config.PRESSURE_RADIUS_M` | — |
 
 ### What J03WPY says
@@ -670,19 +704,19 @@ own goal.
   points more than Nürnberg in every phase and third.
 - **Events:** DFL's logged times are good for ordering but not for timing.
   After sync, 98% of passes have their kick frame and 96% their receive frame.
-- **Passes:** pitch control ranks pass outcomes well (ROC-AUC 0.94) once
-  passes are synced. Nürnberg passed half as often as Düsseldorf, more often
-  under pressure (44% vs 32%), and completed 5.8 points fewer than the model
-  expected (Düsseldorf: −1.3).
+- **Passes:** pitch control ranks pass outcomes well (ROC-AUC 0.91–0.94
+  per match) once passes are synced, and with Platt calibration it is a
+  usable probability. Nürnberg passed half as often as Düsseldorf and more
+  often under pressure (44% vs 32%). Its lower completion matches its harder
+  situations (+1.0 pp vs expected; Düsseldorf +1.7).
 
 ### Open questions (not done yet)
 
-- **Pass calibration across matches:** run the other six matches and refit
-  the recalibration (bias only vs Platt slope + bias), holding out one match
-  at a time. Then try adding the ball's flight time to the model.
-- **Event sync on the other matches:** ELASTIC's ground truth also covers
-  J03WMX and J03WN1, so the accuracy check can be repeated there.
-- **Other matches:** everything above is one match. Running the other six
-  (e.g. J03WMX, Köln vs Bayern) would show which findings generalise.
+- **Ball flight time in the pass model:** long passes are still slightly
+  over-rated after calibration.
+- **Findings on the other matches:** all 7 matches now run through the
+  pipeline (outputs in `data/outputs/<match>/`), but the findings above
+  are described for J03WPY only. A cross-match comparison is the natural
+  input for the dashboard.
 - **Per-player speed in space control:** use each player's `top_speed_kmh`
   as `v_max` and see how much the shares move.

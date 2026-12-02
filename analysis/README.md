@@ -30,6 +30,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `sync_baseline.py` | How far are DFL's logged event times from the hand-timed truth, with timestamps alone? | ELASTIC benchmark dir + raw tracking and event XML |
 | `elastic_benchmark.py` | Does our copy of ELASTIC, fed with our tables, reproduce the paper? Also on raw DFL events | ELASTIC benchmark dir + `data/processed/<match>` + raw event (and meta) XML |
 | `pass_calibration.py` | Is pitch control a calibrated pass probability? Logged vs synced frames, logged vs tracked targets | `data/processed/<match>` (after a 25 fps pipeline run) |
+| `pass_calibration_multi.py` | Which recalibration generalises? Shift vs Platt, leave-one-match-out | `data/outputs/` with `passes.parquet` per match |
 | `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
 Example:
@@ -83,7 +84,13 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
   ROC-AUC 0.941 (0.854 with the original's logged frames and targets). The
   best bias on this match drops from 1.425 (unsynced) to 1.025 (synced); 1.275
   still helps (log loss 0.360 -> 0.295). The reliability curve wants a slope
-  too (in-sample Platt a = 2.25, b = 1.10: 0.256), not adopted from one match.
+  too (in-sample Platt a = 2.25, b = 1.10: 0.256).
+- **Pass calibration across 7 matches** (`pass_calibration_multi.py`,
+  leave-one-match-out, 5,814 passes): Platt a = 2.35, b = 0.95 gives held-out
+  log loss 0.277 vs 0.327 for the fixed 1.275, better in 7 of 7 matches. Fitted
+  values are stable (a 2.30-2.38, b 0.91-1.00). Adopted in `passes.calibrate`.
+- **Event sync on J03WMX / J03WN1:** 96.4% / 95.7% of starts and 94.5% /
+  91.7% of receptions within 2 frames on raw DFL events.
 
 Ground truth for the sync scripts: `git clone https://github.com/hyunsungkim-ds/elastic`
 (the `benchmark/` folder, CC BY 4.0). It is not copied into this repo.

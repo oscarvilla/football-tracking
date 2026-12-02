@@ -66,3 +66,12 @@ PITCH_CONTROL_EVERY_S = 1.0
 # is within this distance at the kick frame. A convention, not a measurement:
 # about one stride, so the opponent can reach the ball before or during the kick.
 PRESSURE_RADIUS_M = 3.0
+
+# Pass probability (passes.py): p_success = sigmoid(SLOPE * logit(p) + SHIFT),
+# with p = the passing team's pitch control at the target at the synced kick.
+# Fitted on 5,814 synced passes of all 7 IDSSE matches; leave-one-match-out
+# gave SLOPE 2.30-2.38 and SHIFT 0.91-1.00 and beat the original project's
+# shift-only 1.275 (fitted on unsynced passes) in 7 of 7 held-out matches
+# (log loss 0.277 vs 0.327; analysis/pass_calibration_multi.py).
+PASS_CALIBRATION_SLOPE = 2.346
+PASS_CALIBRATION_SHIFT = 0.952
