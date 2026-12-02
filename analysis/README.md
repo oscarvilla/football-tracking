@@ -26,6 +26,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `rerun_from_processed.py` | Re-run the transform tail + metrics on existing processed parquet (while parse doesn't fit in memory) and compare with the `*_5fps.csv` backups | `data/processed/<match>` |
 | `check_stream_vs_kloppy.py` | Does the streaming reader reproduce kloppy on a real match? | J03WPY XML + `data/interim/J03WPY/kloppy_5fps/` |
 | `top_speed.py` | Which top-speed statistic: percentile, max, or peak over w seconds? | processed dir(s) at 25 and 5 fps |
+| `space_control_check.py` | Space control: how fast, and does sampling 1 frame/s lose anything vs 5 frames/s? | `data/processed/<match>` |
 | `timeit.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed) | any command |
 
 Example:
@@ -63,3 +64,7 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
 - **Events vs tracking:** about 1 s clock offset (tracking frame 10000 is 1.01 s
   after the kick-off event), 148 events out of time order, and 292 events
   without a team (all 208 duels).
+- **Space control (pitch control):** ~300 surfaces/s on this laptop with the
+  JAX engine; one per second of live play = 3,350 surfaces in 11 s. 1 s vs
+  0.2 s sampling: ≤ 0.3 percentage points in every team × phase × zone. Full
+  25 fps pipeline with space control: 47 s / 1.7 GB.

@@ -38,6 +38,10 @@ Two families, on purpose:
 
    Width uses the 10th-90th percentile instead of min-max, so one full-back
    hugging the touchline doesn't define the whole team's width.
+
+A third family, SPACE CONTROL (how much of each third a team controls), lives
+in ``space_control.py`` because it needs the pitch-control engine in
+``physics/``.
 """
 
 import pandas as pd

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from football_tracking import metrics, plots, transform
+from football_tracking import metrics, plots, space_control, transform
 from football_tracking.config import IDSSE_MATCHES, OUTPUT_DIR, PROCESSED_DIR
 from football_tracking.ingest import download_match
 from football_tracking.parse import READERS, load_match
@@ -63,12 +63,20 @@ def run(
     shape = metrics.team_shape_per_frame(positions, frames, players, x_min, x_max)
     shape_summary = metrics.team_shape_summary(shape)
     shape_by_third = metrics.team_shape_summary(shape, by=("team", "phase", "ball_third"))
+    t_pc = time.perf_counter()
+    control = space_control.space_control_per_frame(positions, frames, meta.pitch_length, meta.pitch_width)
+    control_summary = space_control.space_control_summary(control)
+    control_by_third = space_control.space_control_summary(control, by=("team", "phase", "ball_third", "zone"))
+    print(f"[metrics] space control: {control['frame_id'].nunique():,} surfaces in {time.perf_counter() - t_pc:.0f}s")
 
     res = output_dir / match_id
     res.mkdir(parents=True, exist_ok=True)
     physical.to_csv(res / "physical_summary.csv", index=False)
     shape_summary.to_csv(res / "team_shape_summary.csv", index=False)
     shape_by_third.to_csv(res / "team_shape_by_third.csv", index=False)
+    control.to_parquet(res / "space_control.parquet", index=False)
+    control_summary.to_csv(res / "space_control_summary.csv", index=False)
+    control_by_third.to_csv(res / "space_control_by_ball_third.csv", index=False)
 
     # One sanity plot from the middle of each half
     for period_id, fr in frames[frames["ball_alive"]].groupby("period_id"):
@@ -82,7 +90,8 @@ def run(
 
     print(f"[metrics] written to {res}  (total {time.perf_counter() - t0:.0f}s)")
     return {**tables, "physical": physical, "shape_summary": shape_summary,
-            "shape_by_third": shape_by_third}
+            "shape_by_third": shape_by_third, "space_control": control,
+            "space_control_summary": control_summary, "space_control_by_ball_third": control_by_third}
 
 
 def main() -> None:
@@ -107,6 +116,8 @@ def main() -> None:
     print(result["shape_summary"].to_string(index=False))
     print("\nTEAM SHAPE BY BALL THIRD (share_pct = share of that team's phase)")
     print(result["shape_by_third"].to_string(index=False))
+    print("\nSPACE CONTROL (% of each zone a team controls, ball in play, one frame per second)")
+    print(result["space_control_summary"].pivot(index=["team", "phase"], columns="zone", values="control_pct").to_string())
 
 
 if __name__ == "__main__":

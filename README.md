@@ -23,9 +23,9 @@ uv sync
 # 3. Check everything works (offline, ~1 s)
 uv run pytest -v
 
-# 4. Run one match at 25 fps (~30 s, ~1.5 GB RAM): the first run downloads a few hundred MB of XML
+# 4. Run one match at 25 fps (~45 s, ~1.8 GB RAM): the first run downloads a few hundred MB of XML
 uv run python -m football_tracking.pipeline --match J03WPY
-#    tight on memory? --sample-rate 0.2 (5 fps, ~0.6 GB)
+#    tight on memory? --sample-rate 0.2 (5 fps, ~0.9 GB)
 ```
 
 Outputs:
@@ -34,7 +34,9 @@ Outputs:
 data/raw/idsse/                    raw DFL XML (downloaded once)
 data/processed/J03WPY/*.parquet    players, frames, positions, events
 data/outputs/J03WPY/               physical_summary.csv, team_shape_summary.csv,
-                                   team_shape_by_third.csv, frame plots
+                                   team_shape_by_third.csv, space_control_summary.csv,
+                                   space_control_by_ball_third.csv, space_control.parquet,
+                                   frame plots
 ```
 
 ## Layout
@@ -46,6 +48,8 @@ src/football_tracking/
   parse.py       Stage 2: XML -> match meta + wide tracking table (metres, home attacks +x)
   transform.py   Stage 3: tidy tables + velocity/speed
   metrics.py     Stage 4: physical summary, team shape
+  space_control.py  Stage 4: share of each third each team controls (pitch control)
+  physics/       pitch control engine in JAX (from KineticPitch-JAX)
   plots.py       draw a frame on a pitch
   pipeline.py    runs the stages in order (CLI)
 tests/           facts the pipeline relies on (run with pytest)

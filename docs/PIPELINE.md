@@ -21,14 +21,18 @@ section maps to one file in `src/football_tracking/`.
  │ 3. transform.py  │  wide → long, compute velocity & speed
  └──────┬───────────┘
         ▼
- ┌──────────────┐   data/outputs/<match>/physical_summary.csv
- │ 4. metrics.py│                         team_shape_summary.csv
- └──────────────┘                         team_shape_by_third.csv
-                                          frame_p*.png
+ ┌──────────────────┐  data/outputs/<match>/physical_summary.csv
+ │ 4. metrics.py    │                        team_shape_summary.csv
+ │    space_control │                        team_shape_by_third.csv
+ │    (+ physics/)  │                        space_control.parquet
+ └──────────────────┘                        space_control_summary.csv
+                                             space_control_by_ball_third.csv
+                                             frame_p*.png
 ```
 
 `pipeline.py` only calls the stages in order. `config.py` holds paths and
-constants. `plots.py` draws a frame on a pitch.
+constants. `plots.py` draws a frame on a pitch. `physics/` is the pitch
+control engine (JAX) that `space_control.py` uses.
 
 ---
 
@@ -145,7 +149,8 @@ Other options kloppy offers: `BALL_OWNING_TEAM` (whoever has the ball attacks
 25 fps × ~95 min ≈ 140,000 frames × 23 objects ≈ 3.2 M positions. With the
 stream reader the full match takes 32 s and 1.5 GB, so **all frames is the
 default**. `--sample-rate 0.2` (5 fps) still works (26 s, 0.56 GB) when
-memory is tight. Parsing takes ~21 s either way: that's the time to scan
+memory is tight. (Space control adds ~11 s at either rate: 47 s / 1.7 GB at
+25 fps, 41 s / 0.85 GB at 5 fps. Its shares agree within 0.1 points.) Parsing takes ~21 s either way: that's the time to scan
 370 MB of XML.
 
 **Measured on J03WPY (Exercise 4, `analysis/compare_fps.py`):** 5 → 25 fps
@@ -321,6 +326,83 @@ every subgroup.** Always ask what the mix is before comparing two averages.
 - Thirds are fixed 35 m bands. Line height still drifts with the ball
   *within* a third; a regression on ball depth would remove that too.
 
+### Space control: `space_control.py` + the `physics/` engine
+**Question:** how much of the pitch, and of each third, does each team
+control?
+
+**The idea: pitch control.** For every point of the pitch, ask who would get
+there first. The model, from `physics/` (read its files in the order listed
+in `physics/__init__.py`), works in three steps:
+
+1. **Time to intercept** (`kinematics.py`). A player first keeps moving
+   with their current velocity for a reaction time `tau_react` (0.525 s).
+   From there they accelerate at `a_max` (4.75 m/s²) up to `v_max`
+   (8.35 m/s ≈ 30 km/h) in a straight line. Velocity matters: a defender
+   running towards their own goal is slow to reach a point behind them.
+2. **From times to weights** (`pitch_control.py`). Relative to the fastest
+   player, each player gets a logistic weight
+   `1 / (1 + exp((t − t_min) / σ))` with σ = 0.45 s. The fastest player gets
+   0.5, a player 0.45 s slower gets 0.27, and a player 2 s slower gets about 0.01.
+   σ is the uncertainty in arrival time: a team with several players nearly
+   as fast keeps a real share.
+3. **Normalise per team:** `home = Σ home weights / Σ all weights`.
+   Home + away = 1 at every point.
+
+Do this at the 7,314 points of a 1 m grid and you have a **control surface**.
+Its mean over a zone is the **share of that zone a team controls**: 0.6 means
+it would win the race to 60% of the area.
+
+**Why JAX?** Each physics function is written for *one* player and *one*
+point, which keeps it readable. `jax.vmap` maps it over all players × all
+points, and `jax.jit` compiles that into one fast function. `jax.grad`
+differentiates the same function exactly (`gradients.py`, the "pressure
+gradient"). We vmap once more over frames, 64 at a time. On this laptop that
+gives ~300 surfaces/s. The code was copied unchanged from the owner's
+KineticPitch-JAX project (`~/Documents/pitch_control`, commit `dc06e0b`),
+with its 61 tests in `tests/physics/`.
+
+**Choices, and their trade-offs:**
+
+| Choice | Why | Cost |
+|---|---|---|
+| Same `v_max`, `a_max`, `tau_react` for every player (`physics/defaults.py`, the midpoints of plausible ranges) | No per-player fit yet; control then reflects *positions and movement*, not who is fastest | A fast winger's reach is underestimated. `metrics.peak_speed` could feed `v_max` later |
+| The ball is not in the model | This is *space* control: whose territory is it? | Not "can this pass be completed" (that needs the ball's travel time) |
+| No recalibration | `physics/recalibration.py` (bias 1.275) corrects *pass-success* probabilities, which the original project found under-confident | On a symmetric surface a bias would just tilt everything towards home |
+| One frame per second of live play (`PITCH_CONTROL_EVERY_S`) | Control changes slowly. On J03WPY, 1 s vs 0.2 s differs by ≤ 0.3 percentage points in every team × phase × zone (`analysis/space_control_check.py`) | 3,350 surfaces in 11 s instead of 16,372 in 52 s |
+| Skip frames where a team has < 9 tracked players | A missing player would hand their space to the opponent | J03WPY: none skipped (always 11 v 11) |
+
+**Grain** of `space_control.parquet`: one row per sampled frame × team ×
+zone. `zone` is `whole_pitch`, `defensive`, `middle` or `attacking` *as seen
+from that team* (as for `ball_third`). The columns are `control_share` in
+[0, 1], plus `phase` and `ball_third` as in team shape.
+`space_control_summary.csv` averages per team × phase × zone (`control_pct`).
+`space_control_by_ball_third.csv` adds `ball_third`.
+
+**J03WPY** (home = Düsseldorf), % of each zone controlled:
+
+| team, phase | whole pitch | defensive | middle | attacking |
+|---|---|---|---|---|
+| home, in possession | 56.9 | 87.3 | 57.7 | 25.7 |
+| home, out of possession | 49.7 | 79.3 | 48.5 | 21.3 |
+| away, in possession | 50.3 | 78.7 | 51.5 | 20.7 |
+| away, out of possession | 43.1 | 74.3 | 42.3 | 12.7 |
+
+Two readings:
+- **Possession buys space.** A team controls ~7 points more of the pitch
+  in possession. Split by ball third, the gap is larger: +10 to +13 points
+  in every third, for both teams (`space_control_by_ball_third.csv`, whole
+  pitch). As with line height, the pooled average mixes thirds. Here the
+  pooling *shrinks* the difference instead of hiding it.
+- **Home controlled more in every situation:** +5 to +9 points on the whole
+  pitch, in each phase and each ball third.
+
+**Known limitations (good next steps):**
+- Per-player `v_max` from `peak_speed`, then check how much the shares move.
+- Pass probability: needs passes synced to tracking (events are ~1 s off, see
+  `analysis/clock_scan.py`), then pitch control at the receiver + the
+  recalibration.
+- The goalkeeper counts like any player, so each team "owns" its box.
+
 ---
 
 ## Moving to GCP (later, nothing to do yet)
@@ -358,6 +440,12 @@ project's `.venv` as kernel), reading from `data/processed/J03WPY/`.
 5. **Join events to tracking.** For every `PASS` in `events`, find the nearest
    frame by `period_id` + `time_s` and count how many opponents were within 5 m
    of the passer. That's your first "pressure" metric.
+6. **Draw a control surface.** For one frame, build a `PlayerBatch` with
+   `space_control.player_batches`, compute
+   `physics.pitch_control.control_surface(build_pitch_grid(105, 68), batch)`
+   (take frame 0 of each field), reshape `team_a_control` to (69, 106) and
+   draw it with `imshow` under `plots.plot_frame`. Then set every velocity to
+   0 and draw it again: where does movement change who owns the space?
 6. **Second match.** Run `--match J03WMX` (Köln vs Bayern). Compare Bayern's
    line height with Düsseldorf's. Is it what you'd expect?
 
