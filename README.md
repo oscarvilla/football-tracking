@@ -36,6 +36,7 @@ data/processed/J03WPY/*.parquet    players, frames, positions, events
 data/outputs/J03WPY/               physical_summary.csv, team_shape_summary.csv,
                                    team_shape_by_third.csv, space_control_summary.csv,
                                    space_control_by_ball_third.csv, space_control.parquet,
+                                   passes.parquet, pass_summary.csv, pass_summary_players.csv,
                                    frame plots
 ```
 
@@ -51,6 +52,7 @@ src/football_tracking/
   sync/          ELASTIC event-tracking synchroniser (MPL-2.0, from Kim et al. 2026)
   metrics.py     Stage 4: physical summary, team shape
   space_control.py  Stage 4: share of each third each team controls (pitch control)
+  passes.py      Stage 4: pressure on the passer, pass probability from pitch control
   physics/       pitch control engine in JAX (from KineticPitch-JAX)
   plots.py       draw a frame on a pitch
   pipeline.py    runs the stages in order (CLI)

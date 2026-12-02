@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from football_tracking import event_sync, metrics, plots, space_control, transform
+from football_tracking import event_sync, metrics, passes, plots, space_control, transform
 from football_tracking.config import IDSSE_MATCHES, OUTPUT_DIR, PROCESSED_DIR
 from football_tracking.ingest import download_match
 from football_tracking.parse import READERS, load_match
@@ -81,6 +81,12 @@ def run(
     control_summary = space_control.space_control_summary(control)
     control_by_third = space_control.space_control_summary(control, by=("team", "phase", "ball_third", "zone"))
     print(f"[metrics] space control: {control['frame_id'].nunique():,} surfaces in {time.perf_counter() - t_pc:.0f}s")
+    if "synced_frame_id" in events.columns:
+        pass_table = passes.build_passes(events, frames, positions)
+        pass_by_team = passes.pass_summary(pass_table)
+        pass_by_player = passes.pass_summary(pass_table, by="player_id", players=players, min_passes=20)
+    else:  # no event sync (no events, or not 25 fps): no pass metrics
+        pass_table = pass_by_team = pass_by_player = pd.DataFrame()
 
     res = output_dir / match_id
     res.mkdir(parents=True, exist_ok=True)
@@ -90,6 +96,10 @@ def run(
     control.to_parquet(res / "space_control.parquet", index=False)
     control_summary.to_csv(res / "space_control_summary.csv", index=False)
     control_by_third.to_csv(res / "space_control_by_ball_third.csv", index=False)
+    if not pass_table.empty:
+        pass_table.to_parquet(res / "passes.parquet", index=False)
+        pass_by_team.to_csv(res / "pass_summary.csv", index=False)
+        pass_by_player.to_csv(res / "pass_summary_players.csv", index=False)
 
     # One sanity plot from the middle of each half
     for period_id, fr in frames[frames["ball_alive"]].groupby("period_id"):
@@ -104,7 +114,8 @@ def run(
     print(f"[metrics] written to {res}  (total {time.perf_counter() - t0:.0f}s)")
     return {**tables, "physical": physical, "shape_summary": shape_summary,
             "shape_by_third": shape_by_third, "space_control": control,
-            "space_control_summary": control_summary, "space_control_by_ball_third": control_by_third}
+            "space_control_summary": control_summary, "space_control_by_ball_third": control_by_third,
+            "passes": pass_table, "pass_summary": pass_by_team, "pass_summary_players": pass_by_player}
 
 
 def main() -> None:
@@ -131,6 +142,9 @@ def main() -> None:
     print(result["shape_by_third"].to_string(index=False))
     print("\nSPACE CONTROL (% of each zone a team controls, ball in play, one frame per second)")
     print(result["space_control_summary"].pivot(index=["team", "phase"], columns="zone", values="control_pct").to_string())
+    if not result["pass_summary"].empty:
+        print("\nPASSES (completion vs the pitch-control model; pressure = opponent within 3 m at the kick)")
+        print(result["pass_summary"].to_string(index=False))
 
 
 if __name__ == "__main__":

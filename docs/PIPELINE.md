@@ -26,8 +26,10 @@ section maps to one file in `src/football_tracking/`.
  │ 4. metrics.py    │                        team_shape_summary.csv
  │    space_control │                        team_shape_by_third.csv
  │    (+ physics/)  │                        space_control.parquet
- └──────────────────┘                        space_control_summary.csv
-                                             space_control_by_ball_third.csv
+ │    passes        │                        space_control_summary.csv
+ └──────────────────┘                        space_control_by_ball_third.csv
+                                             passes.parquet
+                                             pass_summary.csv, pass_summary_players.csv
                                              frame_p*.png
 ```
 
@@ -489,10 +491,92 @@ Two readings:
 
 **Known limitations (good next steps):**
 - Per-player `v_max` from `peak_speed`, then check how much the shares move.
-- Pass probability: now possible. Passes have `synced_frame_id` and
-  `receive_frame_id` (Stage 3, Event sync), so pitch control can be read at
-  the receiver at the kick frame, then recalibrated.
 - The goalkeeper counts like any player, so each team "owns" its box.
+
+### Passes: `passes.py`
+**Question:** under how much pressure was each pass played, and how risky
+was the space it went to?
+
+Every pass is read at its **synced kick frame** and its **receive frame**
+(Stage 3, Event sync). The tracking at the *logged* time is useless for this:
+it is ~0.4 s late with a 0.8 s typical error, so the ball is often already
+travelling.
+
+Per pass (`passes.parquet`, one row per synced DFL `PASS` event):
+- **Where:** `start_x/y` is the ball at the kick and `end_x/y` the ball at
+  the receive frame; also `length_m` and `duration_s`.
+- **Pressure on the passer:** `nearest_opponent_m` at the kick, and
+  `opponents_within_radius`, the opponents within `PRESSURE_RADIUS_M` = 3 m
+  (about one stride, a convention). `under_pressure` is nearest ≤ 3 m.
+- **Pass probability:** `control_at_target` is the passing team's pitch
+  control at the kick frame, at the point where the ball was received or won.
+  It is the same physics model as space control: "if the ball goes there,
+  who gets there first?" `p_success` is that value recalibrated,
+  `sigmoid(logit(p) + 1.275)`.
+- **Label:** `completed` is True for COMPLETE and False for INCOMPLETE (an
+  opponent won it). OUT passes are kept but unlabelled, because nobody won them.
+
+This is the original pitch_control project's definition, with two upgrades:
+the real kick frame instead of the logged time, and the tracked end point
+instead of the logged one. Note what it measures: how safe the space the
+ball *went to* was. A failed pass is scored where the opponent won it. It is
+not a judgement of the decision.
+
+`pass_summary.csv` (per team) and `pass_summary_players.csv` (players with
+≥ 20 labelled passes) give:
+- `completion_pct`;
+- `expected_pct`, the mean `p_success`: what an average passer would
+  complete from the same situations;
+- `above_expected_pp`, the gap between the two in points;
+- `under_pressure_pct`.
+
+**Does the model work as a probability?** `analysis/pass_calibration.py`
+scores the same 853 labelled passes of J03WPY three ways:
+
+| Frame, target | ROC-AUC | Log loss, raw | with 1.275 | Best bias on this match |
+|---|---|---|---|---|
+| logged time, logged target (the original project's setup) | 0.854 | 0.527 | 0.372 | 1.425 |
+| logged time, tracked target | 0.909 | 0.417 | 0.320 | 1.175 |
+| **synced kick, tracked target (pipeline)** | **0.941** | 0.360 | **0.295** | 1.025 |
+
+ROC-AUC is the chance that a random completed pass scores above a random
+failed one, so 0.5 is useless and 1 is perfect. Log loss punishes confident
+mistakes; a coin flip scores 0.693. Read the table this way:
+- **Sync is the biggest gain.** Ranking goes from 0.854 to 0.941 because
+  the model finally sees the players where they were at the kick.
+- **Much of the "under-confidence" was a timing artefact.** On unsynced
+  passes this match wants a bias of 1.425. On synced ones it wants 1.025.
+  1.275, fitted on 9 unsynced matches, still lowers log loss from 0.360 to 0.295.
+- **The shape is off, not just the level.** With 1.275, passes rated 50–70%
+  were completed only 27% of the time, while passes rated above 80% were
+  completed *more* often than predicted. A curve that is too flat calls for
+  a slope as well as a shift (Platt scaling, `sigmoid(a·logit(p) + b)`).
+  In-sample on this match, a = 2.25 and b = 1.10 lower log loss to 0.256.
+  That is two parameters fitted on the passes they are scored on, so the
+  pipeline keeps 1.275 until a multi-match fit validates it.
+- **A likely cause:** the model has no ball. It asks who reaches the target
+  first, not who gets there before the ball does. A long ball spends 2–3 s
+  in the air while defenders close in, so long passes look safer than they
+  are. Goalkeepers' long kicks sit at the bottom of the player table (e.g.
+  48.6% completed vs 75.1% expected).
+
+J03WPY:
+
+| team | passes | completion | expected | above expected | under pressure |
+|---|---|---|---|---|---|
+| home (Düsseldorf) | 577 | 85.8% | 87.1% | −1.3 pp | 32.1% |
+| away (Nürnberg) | 276 | 73.9% | 79.7% | −5.8 pp | 43.8% |
+
+Nürnberg passed half as often, more often under pressure, and completed
+fewer passes than the situations suggest.
+
+Tests (`tests/test_passes.py`) check four things:
+- pressure: nearest opponent and the count within 3 m;
+- control halfway between two players is 0.5 for either team;
+- control at a player's feet against an opponent 10 m away is 0.981, matching
+  a hand calculation of the two arrival times;
+- start, end, length and labels on a two-pass clip, and the summary
+  arithmetic.
 
 ---
 
@@ -533,6 +617,9 @@ Numbers are from J03WPY.
 | `team_shape_by_third.csv` | team × phase × ball third | `share_pct` | Share of that team's phase spent with the ball in that third |
 | `space_control_summary.csv` | team × phase × zone | `control_pct` | % of that zone the team would reach first. Home + away = 100 in the same area |
 | `space_control_by_ball_third.csv` | team × phase × ball third × zone | `control_pct` | The same, split by where the ball is |
+| `passes.parquet` | synced pass | `nearest_opponent_m`, `under_pressure` | Pressure on the passer at the kick frame (opponent within 3 m) |
+| | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = recalibrated (1.275) pass probability |
+| `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
 | `events.parquet` | event | `synced_frame_id` | The tracking frame of the actual touch (ELASTIC). Join to `frames`/`positions` on it, never on the logged `time_s` |
 | | | `receive_frame_id` | For passes and other kicks: the frame the next player received the ball |
 | | | `sync_score` | ELASTIC's alignment score in [0, 1]; below 0.5 the event is left unsynced |
@@ -566,6 +653,10 @@ own goal.
 | Event sync: need | Sync every event to its frame | Logged times are operator-typed: median 0.4–0.7 s late, 5% > 4.8 s off; no single shift fixes it | `analysis/sync_baseline.py` vs 1,202 hand-timed events |
 | Event sync: method | ELASTIC, copied (`sync/`) | Built and benchmarked on this dataset; uses trajectories, not the logged location | 96.1% of starts / 93.4% of receptions within 0.08 s on raw DFL events |
 | Event sync: frame rate | Only at 25 fps | Its windows are counted in frames | — |
+| Passes: frames | Read at the synced kick and receive frames | At the logged time the ball is often already travelling | Synced vs logged: ROC-AUC 0.941 vs 0.854 |
+| Passes: target | Ball position at the receive frame | Where the ball really went (the original used logged/next-event locations) | Part of the AUC gain (0.854 → 0.909 with the target alone) |
+| Passes: probability | Recalibrate with the multi-match 1.275 bias | Fitted on 9 matches; a one-match refit would overfit | Log loss 0.360 → 0.295; best in-sample bias 1.025, Platt slope 2.25 (not adopted) |
+| Passes: pressure | Opponent within 3 m at the kick | One stride: a convention, kept in `config.PRESSURE_RADIUS_M` | — |
 
 ### What J03WPY says
 
@@ -579,12 +670,16 @@ own goal.
   points more than Nürnberg in every phase and third.
 - **Events:** DFL's logged times are good for ordering but not for timing.
   After sync, 98% of passes have their kick frame and 96% their receive frame.
+- **Passes:** pitch control ranks pass outcomes well (ROC-AUC 0.94) once
+  passes are synced. Nürnberg passed half as often as Düsseldorf, more often
+  under pressure (44% vs 32%), and completed 5.8 points fewer than the model
+  expected (Düsseldorf: −1.3).
 
 ### Open questions (not done yet)
 
-- **Pass-level metrics,** now that events are synced: pressure on the passer
-  at the kick frame, and pass-success probability from pitch control at the
-  receiver + the 1.275 recalibration (to validate against `success`).
+- **Pass calibration across matches:** run the other six matches and refit
+  the recalibration (bias only vs Platt slope + bias), holding out one match
+  at a time. Then try adding the ball's flight time to the model.
 - **Event sync on the other matches:** ELASTIC's ground truth also covers
   J03WMX and J03WN1, so the accuracy check can be repeated there.
 - **Other matches:** everything above is one match. Running the other six

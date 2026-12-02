@@ -29,6 +29,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `space_control_check.py` | Space control: how fast, and does sampling 1 frame/s lose anything vs 5 frames/s? | `data/processed/<match>` |
 | `sync_baseline.py` | How far are DFL's logged event times from the hand-timed truth, with timestamps alone? | ELASTIC benchmark dir + raw tracking and event XML |
 | `elastic_benchmark.py` | Does our copy of ELASTIC, fed with our tables, reproduce the paper? Also on raw DFL events | ELASTIC benchmark dir + `data/processed/<match>` + raw event (and meta) XML |
+| `pass_calibration.py` | Is pitch control a calibrated pass probability? Logged vs synced frames, logged vs tracked targets | `data/processed/<match>` (after a 25 fps pipeline run) |
 | `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
 Example:
@@ -78,6 +79,11 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
   events. ~70 s per match. Full pipeline with sync: 113 s / 2.0 GB.
 - **kloppy period bug:** 13 late-logged first-half events come out as
   second-half events with negative `time_s`; `transform.add_event_clock` fixes it.
+- **Pass probability:** on synced passes, pitch control ranks outcomes with
+  ROC-AUC 0.941 (0.854 with the original's logged frames and targets). The
+  best bias on this match drops from 1.425 (unsynced) to 1.025 (synced); 1.275
+  still helps (log loss 0.360 -> 0.295). The reliability curve wants a slope
+  too (in-sample Platt a = 2.25, b = 1.10: 0.256), not adopted from one match.
 
 Ground truth for the sync scripts: `git clone https://github.com/hyunsungkim-ds/elastic`
 (the `benchmark/` folder, CC BY 4.0). It is not copied into this repo.

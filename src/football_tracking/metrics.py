@@ -41,7 +41,8 @@ Two families, on purpose:
 
 A third family, SPACE CONTROL (how much of each third a team controls), lives
 in ``space_control.py`` because it needs the pitch-control engine in
-``physics/``.
+``physics/``. Pass metrics (pressure, pass probability) are in ``passes.py``:
+they need the synced events.
 """
 
 import pandas as pd

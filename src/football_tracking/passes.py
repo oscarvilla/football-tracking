@@ -104,7 +104,8 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
     p = p.join(pressure_on_passer(p, positions), on="event_id")
     p["under_pressure"] = p["nearest_opponent_m"] <= PRESSURE_RADIUS_M
     p["control_at_target"] = passing_team_control(p, positions, "kick_frame_id", "end_x", "end_y")
-    p["p_success"] = np.asarray(recalibrate_probability(p["control_at_target"].to_numpy(), PASS_RECALIBRATION_BIAS))
+    p["p_success"] = np.asarray(recalibrate_probability(p["control_at_target"].to_numpy(), PASS_RECALIBRATION_BIAS),
+                                dtype=float)  # JAX computes in float32
 
     cols = ["match_id", "event_id", "period_id", "team", "player_id", "receiver_player_id", "spadl_type",
             "result", "completed", "kick_frame_id", "receive_frame_id", "start_x", "start_y", "end_x", "end_y",
