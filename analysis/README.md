@@ -25,6 +25,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `clock_scan.py` | Offset between event `time_s` and tracking `time_s` | interim parquet + `events.parquet` + `frames.parquet` |
 | `rerun_from_processed.py` | Re-run the transform tail + metrics on existing processed parquet (while parse doesn't fit in memory) and compare with the `*_5fps.csv` backups | `data/processed/<match>` |
 | `check_stream_vs_kloppy.py` | Does the streaming reader reproduce kloppy on a real match? | J03WPY XML + `data/interim/J03WPY/kloppy_5fps/` |
+| `top_speed.py` | Which top-speed statistic: percentile, max, or peak over w seconds? | processed dir(s) at 25 and 5 fps |
 | `timeit.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed) | any command |
 
 Example:
@@ -51,7 +52,8 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
 - **Smoothing bug:** `round(0.3 / 0.2)` = `round(1.4999…)` = 1 frame, so the
   5 fps pipeline did not smooth at all. Fixed in `transform.smoothing_window`.
 - **Top speed is a definition issue:** p99.9 is the speed held for 5.9 s of the
-  match, not the peak. DFL's own speed gives the same values.
+  match, not the peak. DFL's own speed gives the same values. Now defined as
+  the peak over 1 s: median 30.9 km/h, within 0.04 km/h of DFL's own speed.
 - **Possession flag:** 6 switches per live minute, median spell 3.8 s. Spells
   < 2 s are 29% of spells but only 4% of live time. The flag matches the
   nearest player in 79% of frames (93% when that player is < 1 m from the ball).

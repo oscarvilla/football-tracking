@@ -8,6 +8,14 @@ Two families, on purpose:
    right. If a player "runs" 25 km, something upstream is broken. Always
    check a pipeline against numbers you already know before trusting new ones.
 
+   Top speed = PEAK SPEED over 1 s: the highest average speed over any full
+   second (``peak_speed``). That is what "top speed" means in match reports.
+   It is robust to a single bad frame, independent of the frame rate, and
+   matches DFL's own speed measured the same way (J03WPY: median difference
+   0.04 km/h). The old definition, the 99.9th percentile, measured a speed
+   held for ~6 s in total over the match: ~2 km/h lower, and a different
+   question.
+
 2. team_shape  -- the first TACTICAL metric. For every frame and each team
    (goalkeeper excluded):
        width       spread across the pitch (y), metres
@@ -34,7 +42,24 @@ Two families, on purpose:
 
 import pandas as pd
 
-from football_tracking.config import HSR_THRESHOLD_MS, SPRINT_THRESHOLD_MS
+from football_tracking.config import HSR_THRESHOLD_MS, SPRINT_THRESHOLD_MS, TOP_SPEED_WINDOW_S
+from football_tracking.transform import smoothing_window
+
+
+def peak_speed(positions: pd.DataFrame, window_s: float = TOP_SPEED_WINDOW_S) -> pd.Series:
+    """Per player: the highest average speed (m/s) over any full ``window_s`` stretch.
+
+    A rolling mean of ``speed`` over ``window_s`` (whole frames, see
+    ``smoothing_window``) per player and half. ``min_periods`` = the full
+    window, so a window touching a gap or a removed glitch (speed NaN) does
+    not count: the peak can't straddle a substitution or a data hole.
+    """
+    df = positions.sort_values(["player_id", "period_id", "frame_id"])
+    window = smoothing_window(window_s, df["dt"].median())
+    rolled = df.groupby(["player_id", "period_id"], sort=False)["speed"].transform(
+        lambda s: s.rolling(window, min_periods=window).mean()
+    )
+    return rolled.groupby(df["player_id"]).max()
 
 
 def physical_summary(positions: pd.DataFrame, players: pd.DataFrame) -> pd.DataFrame:
@@ -51,10 +76,9 @@ def physical_summary(positions: pd.DataFrame, players: pd.DataFrame) -> pd.DataF
             "distance_km": g["dist"].sum() / 1000,
             "hsr_m": g["dist_hsr"].sum(),
             "sprint_m": g["dist_sprint"].sum(),
-            # 99.9th percentile instead of max: one glitchy frame can't set it
-            "top_speed_kmh": g["speed"].quantile(0.999) * 3.6,
         }
     )
+    summary["top_speed_kmh"] = peak_speed(positions) * 3.6  # peak over 1 s
     summary["km_per_90"] = summary["distance_km"] / summary["minutes"] * 90
 
     out = players[["player_id", "team", "name", "position"]].merge(

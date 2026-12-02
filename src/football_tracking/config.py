@@ -44,6 +44,11 @@ SPRINT_THRESHOLD_MS = 25.2 / 3.6  # 7.0 m/s
 # Anything faster than this is a tracking glitch, not a footballer.
 MAX_PLAUSIBLE_SPEED_MS = 12.5
 
+# Top speed = highest average speed over any stretch of this many seconds
+# (metrics.peak_speed). 1 s matches DFL's own speed to 0.04 km/h and differs by
+# 0.01 km/h between 5 and 25 fps on J03WPY (analysis/top_speed.py).
+TOP_SPEED_WINDOW_S = 1.0
+
 # Possession phases (transform.add_possession_phase): a change of the
 # provider's possession flag only counts if the new team keeps the ball at
 # least this long. Measured on J03WPY (analysis/possession_diag.py): A->B->A

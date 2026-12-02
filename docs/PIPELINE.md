@@ -243,6 +243,26 @@ speed, km per 90. **Use it to sanity-check:**
 | goalkeeper ~5 km | similar to outfield | positions mixed up between players |
 | ~95 min for starters | ~45 min | one period lost in parsing |
 
+### Top speed: the peak over 1 s (`peak_speed`)
+"Top speed" in a match report means the fastest a player actually ran, held
+long enough to be real. We take the **highest average speed over any full
+second** (`TOP_SPEED_WINDOW_S`). A window touching a gap or a removed glitch
+doesn't count. Why this statistic and not another (J03WPY, outfield,
+`analysis/top_speed.py`):
+
+| Statistic | Median (range) km/h | vs DFL's own speed, same statistic | 5 vs 25 fps |
+|---|---|---|---|
+| 99.9th percentile (old) | 28.9 (25.5–31.6) | measures a speed held ~6 s **in total**: a different question | 0.05 |
+| single fastest frame | 33.5 (28.0–**44.9**) | 1.26 km/h off; one bad stretch sets it | 1.24 |
+| **peak over 1 s** | **30.9 (27.8–33.4)** | **0.04** | **0.01** |
+| peak over 2 s | 30.5 (26.7–32.9) | 0.46 | 0.01 |
+
+So the earlier "top speeds look low" (25–31.6 km/h) was a definition issue,
+not a data or frame-rate issue. 27.8–33.4 km/h is normal for a 2. Bundesliga
+match. Tests: `test_top_speed_is_the_peak_over_one_second` (a sprint, a short
+burst and a one-frame spike: only the sprint counts) and
+`test_top_speed_window_does_not_cross_a_gap`.
+
 ### `team_shape_per_frame` / `team_shape_summary`: first tactical metric
 Per frame and team, goalkeeper excluded:
 

@@ -178,6 +178,37 @@ def test_possession_phase_starts_fresh_each_period_and_skips_opening_blip():
 
 # ---- Stage 4: metrics -----------------------------------------------------
 
+def test_top_speed_is_the_peak_over_one_second():
+    """25 fps, one player: 10 s at 5 m/s, a 2 s sprint at 8 m/s, a 0.4 s burst
+    at 9.5 m/s, and a one-frame spike at 11 m/s (below the 12.5 m/s glitch
+    cut-off). Known answer: 8 m/s. Only the sprint lasts a full second; the
+    burst averages (0.4*9.5 + 0.6*5) / 1 = 6.8 m/s over its best second."""
+    speeds = np.r_[np.full(250, 5.0), np.full(50, 8.0), np.full(50, 5.0),
+                   np.full(10, 9.5), np.full(50, 5.0), [11.0], np.full(50, 5.0)]
+    n = len(speeds)
+    positions = pd.DataFrame({
+        "player_id": "P1", "period_id": 1, "frame_id": np.arange(n), "time_s": np.arange(n) / 25,
+        "speed": speeds, "dt": 0.04,
+    })
+    players = pd.DataFrame({"player_id": ["P1"], "team": ["home"], "name": ["P"], "position": ["X"]})
+
+    row = metrics.physical_summary(positions, players).iloc[0]
+    assert row["top_speed_kmh"] == pytest.approx(8.0 * 3.6)
+
+
+def test_top_speed_window_does_not_cross_a_gap():
+    """0.6 s at 9 m/s, a data gap (speed NaN), 0.6 s at 9 m/s. Known answer:
+    the best full second that avoids the gap is 0.6 s at 9 + 0.4 s at 5 =
+    7.4 m/s. A window allowed to straddle the gap would report 9.0."""
+    speeds = np.r_[np.full(100, 5.0), np.full(15, 9.0), [np.nan], np.full(15, 9.0), np.full(100, 5.0)]
+    n = len(speeds)
+    positions = pd.DataFrame({
+        "player_id": "P1", "period_id": 1, "frame_id": np.arange(n), "time_s": np.arange(n) / 25,
+        "speed": speeds, "dt": 0.04,
+    })
+    assert metrics.peak_speed(positions).item() == pytest.approx(7.4)
+
+
 def test_team_shape_on_a_known_formation():
     """Home back four on a line 20 m from own goal (x = -52.5 + 20)."""
     ys = [-20, -7, 7, 20, -15, -5, 5, 15, -10, 10]
