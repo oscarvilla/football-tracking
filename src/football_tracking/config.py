@@ -61,3 +61,8 @@ POSSESSION_MIN_SPELL_S = 1.0
 # averages within 0.3 percentage points, and 1 s takes ~11 s instead of ~52 s
 # (analysis/space_control_check.py).
 PITCH_CONTROL_EVERY_S = 1.0
+
+# Passes (passes.py): the passer counts as "under pressure" when an opponent
+# is within this distance at the kick frame. A convention, not a measurement:
+# about one stride, so the opponent can reach the ball before or during the kick.
+PRESSURE_RADIUS_M = 3.0
