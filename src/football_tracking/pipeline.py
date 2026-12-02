@@ -42,6 +42,7 @@ def run(
     grounds = transform.team_ground_lookup(parsed.tracking)
     players = transform.build_players(parsed.tracking, match_id)
     frames, positions = transform.build_frames_and_positions(parsed.tracking, match_id)
+    frames = transform.add_possession_phase(frames)
     positions = transform.add_kinematics(positions)
     events = transform.build_events(parsed.events, match_id, grounds)
 

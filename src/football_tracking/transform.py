@@ -3,7 +3,8 @@
 Data model (one row = one thing; it maps 1:1 to BigQuery tables later)
 
     players    one row per player          roster, team, position
-    frames     one row per frame           time, ball x/y/z, ball state, possession
+    frames     one row per frame           time, ball x/y/z, ball state,
+                                           possession (raw flag) + possession_phase (smoothed)
     positions  one row per player x frame  x, y, speed  <- the big table
     events     one row per event           pass/shot/... with location
 
@@ -20,6 +21,11 @@ Kinematics
     compute it differently. So we compute our own speed from positions (same
     method for every provider) and keep DFL's value as ``provider_speed`` to
     check ours against.
+
+Possession phases
+    The provider's possession flag flips at contested touches. ``add_possession_phase``
+    keeps it as ``possession`` and adds ``possession_phase``: the same flag
+    with flips shorter than ``POSSESSION_MIN_SPELL_S`` ignored (hysteresis).
 """
 
 import math
@@ -28,7 +34,7 @@ import numpy as np
 import pandas as pd
 from kloppy.domain import TrackingDataset
 
-from football_tracking.config import MAX_PLAUSIBLE_SPEED_MS
+from football_tracking.config import MAX_PLAUSIBLE_SPEED_MS, POSSESSION_MIN_SPELL_S
 
 
 def team_ground_lookup(dataset: TrackingDataset) -> dict[str, str]:
@@ -105,6 +111,87 @@ def build_frames_and_positions(
     positions.insert(0, "match_id", match_id)
     positions = positions.sort_values(["player_id", "period_id", "frame_id"], ignore_index=True)
     return frames, positions
+
+
+def _smooth_team_labels(labels: pd.Series, time_s: pd.Series, min_spell_s: float) -> pd.Series:
+    """Hysteresis on one period's per-frame team labels (see add_possession_phase).
+
+    Works on RUNS (maximal stretches of the same raw label), not on frames:
+      1. find the runs and how long each lasts, in seconds (start of the next
+         run minus start of this one), so the rule is the same at any fps;
+      2. walk the runs in time order, keeping a current team ("state"):
+         - a run that lasts >= min_spell_s becomes the state, from its FIRST
+           frame (the switch is back-dated to when the new team got the ball);
+         - a shorter run is a blip: its frames keep the current state;
+         - a missing label (NaN) also keeps the current state.
+    The period starts in the team of its first run that is long enough, so a
+    0.3 s touch right after kick-off can't decide the opening phase.
+    """
+    lab = labels.to_numpy(dtype=object)
+    t = time_s.to_numpy(dtype=float)
+    n = len(lab)
+    if n == 0:
+        return labels.copy()
+
+    missing = pd.isna(lab)
+    key = np.where(missing, "<none>", lab)
+    starts = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+    ends = np.r_[starts[1:], n]
+    step = float(np.median(np.diff(t))) if n > 1 else 0.0
+    duration = np.r_[t[starts[1:]], t[-1] + step] - t[starts]
+    # epsilon: 5 frames at 5 fps can come out as 0.9999999 s
+    accepted = ~missing[starts] & (duration >= min_spell_s - 1e-6)
+
+    labelled = starts[~missing[starts]]
+    if accepted.any():
+        state = lab[starts[accepted][0]]
+    elif len(labelled):
+        state = lab[labelled[0]]
+    else:
+        state = None
+
+    out = np.empty(n, dtype=object)
+    for s, e, ok in zip(starts, ends, accepted):
+        if ok:
+            state = lab[s]
+        out[s:e] = state
+    return pd.Series(out, index=labels.index).astype(labels.dtype)
+
+
+def add_possession_phase(
+    frames: pd.DataFrame, min_spell_s: float = POSSESSION_MIN_SPELL_S
+) -> pd.DataFrame:
+    """Add a cleaner possession signal to the frames table. Grain unchanged (one row per frame).
+
+    New columns:
+        possession_phase     'home' / 'away': the team in possession after
+                             ignoring flips shorter than ``min_spell_s``
+        time_since_switch_s  seconds since possession_phase last changed (or
+                             since the period started). Lets metrics separate
+                             transitions (the first seconds after a regain or
+                             a loss) from settled possession.
+
+    The raw provider flag stays in ``possession``, untouched.
+
+    Why: DFL's flag follows every touch, so a duel can make it go
+    home -> away -> home within a few frames. Those blips are not real changes
+    of possession. A minimum duration in SECONDS (not frames) gives the same
+    answer at 5 and 25 fps. Changes of ``ball_alive`` are ignored on purpose:
+    the DFL flag keeps a team through dead ball (throw-ins, free kicks), and
+    so does the phase.
+    """
+    df = frames.sort_values(["period_id", "frame_id"], ignore_index=True)
+    df["possession_phase"] = pd.concat(
+        [
+            _smooth_team_labels(per["possession"], per["time_s"], min_spell_s)
+            for _, per in df.groupby("period_id", sort=True)
+        ]
+    )
+    phase = df["possession_phase"]
+    new_spell = phase.ne(phase.shift()) | df["period_id"].ne(df["period_id"].shift())
+    spell_start = df["time_s"].where(new_spell).ffill()
+    df["time_since_switch_s"] = (df["time_s"] - spell_start).where(phase.notna())
+    return df
 
 
 def smoothing_window(smoothing_s: float, dt: float) -> int:

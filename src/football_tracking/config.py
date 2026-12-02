@@ -43,3 +43,10 @@ SPRINT_THRESHOLD_MS = 25.2 / 3.6  # 7.0 m/s
 
 # Anything faster than this is a tracking glitch, not a footballer.
 MAX_PLAUSIBLE_SPEED_MS = 12.5
+
+# Possession phases (transform.add_possession_phase): a change of the
+# provider's possession flag only counts if the new team keeps the ball at
+# least this long. Measured on J03WPY (analysis/possession_diag.py): A->B->A
+# blips under 1 s are 11% of switches. During them the flag agrees with the
+# team of the nearest player only 47% of the time, i.e. contested duels.
+POSSESSION_MIN_SPELL_S = 1.0

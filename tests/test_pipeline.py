@@ -109,6 +109,42 @@ def test_kinematics_does_not_invent_sprint_across_gap():
     assert out["speed"].max() < 3.0
 
 
+def _frames_from_spells(spells: list[tuple[str, float]], fps: int, period_id: int = 1) -> pd.DataFrame:
+    """Frames whose raw possession flag follows (team, seconds) spells."""
+    labels = [team for team, secs in spells for _ in range(round(secs * fps))]
+    n = len(labels)
+    return pd.DataFrame({
+        "period_id": period_id, "frame_id": np.arange(n), "time_s": np.arange(n) / fps,
+        "possession": pd.array(labels, dtype="str"),
+    })
+
+
+@pytest.mark.parametrize("fps", [5, 25])
+def test_possession_phase_ignores_short_flips(fps):
+    """Home has it, a 0.6 s blip to away (duel), home again, then away wins it
+    for real (1.4 s), a 0.4 s home blip, and away keeps it.
+    Known answer with a 1 s minimum: home until t = 5.6 s, away after."""
+    spells = [("home", 3.0), ("away", 0.6), ("home", 2.0), ("away", 1.4), ("home", 0.4), ("away", 3.0)]
+    frames = _frames_from_spells(spells, fps)
+    out = transform.add_possession_phase(frames, min_spell_s=1.0)
+
+    expected = np.where(out["time_s"] < 5.6 - 1e-9, "home", "away")
+    assert (out["possession_phase"] == expected).all()
+    assert (out["possession"] == frames["possession"]).all()  # raw flag untouched
+    assert out.loc[out["time_s"].sub(5.6).abs() < 1e-9, "time_since_switch_s"].item() == pytest.approx(0)
+    assert out["time_since_switch_s"].iloc[-1] == pytest.approx(out["time_s"].iloc[-1] - 5.6)
+
+
+def test_possession_phase_starts_fresh_each_period_and_skips_opening_blip():
+    first = _frames_from_spells([("home", 5.0)], fps=5, period_id=1)
+    second = _frames_from_spells([("home", 0.4), ("away", 5.0)], fps=5, period_id=2)
+    out = transform.add_possession_phase(pd.concat([first, second], ignore_index=True), min_spell_s=1.0)
+
+    p2 = out[out["period_id"] == 2]
+    assert (p2["possession_phase"] == "away").all()  # 0.4 s opening touch can't set the phase
+    assert p2["time_since_switch_s"].iloc[0] == 0  # clock restarts at the period start
+
+
 # ---- Stage 4: metrics -----------------------------------------------------
 
 def test_team_shape_on_a_known_formation():

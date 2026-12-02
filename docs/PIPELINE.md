@@ -115,7 +115,7 @@ What really sets the numbers is the smoothing span in seconds (see
 | Table | Grain (one row =) | Key columns |
 |---|---|---|
 | `players` | player | player_id, team (home/away), name, position |
-| `frames` | frame | period_id, frame_id, time_s, ball_alive, possession, ball_x/y/z |
+| `frames` | frame | period_id, frame_id, time_s, ball_alive, possession (raw flag), possession_phase, time_since_switch_s, ball_x/y/z |
 | `positions` | player × frame | period_id, frame_id, player_id, team, x, y, vx, vy, speed |
 | `events` | event | event_type, time_s, team, player_id, x, y, end_x, end_y, result |
 
@@ -154,6 +154,41 @@ ratio is 3.66 ≈ 3.6, so DFL reports km/h. That's written down as
 **Why compute our own when DFL gives one?** SkillCorner, PFF and others
 compute speed differently or not at all. Computing it ourselves means a
 "sprint" means the same thing for every provider.
+
+### Possession phases: `add_possession_phase`
+**Where the raw flag comes from.** Every ball `<Frame>` in the DFL XML carries
+`BallPossession` (1 = home, 2 = away) and `BallStatus` (1 = in play). kloppy
+turns it into `ball_owning_team` with `home if BallPossession == 1 else away`
+(so a missing code would silently become *away*; J03WPY has none). We keep
+it as `possession`. The flag is never empty: it keeps a team through dead
+ball too.
+
+**How noisy it is (J03WPY, 25 fps, `analysis/possession_diag.py`):** 6
+switches per live minute, median spell 3.8 s. Spells under 2 s are 29% of
+all spells but only 4% of live time. A→B→A blips under 1 s are 11% of
+switches. During them the nearest player to the ball is ~1 m away and the
+flag agrees with that player's team only 47% of the time: contested duels.
+
+**Three ways to define possession phases:**
+
+| Option | Pros | Cons |
+|---|---|---|
+| (a) smooth the provider flag (minimum duration / hysteresis) | simple, testable, keeps the provider's meaning | only as good as the flag; not every provider has one |
+| (b) sequences from the events table | analysts' vocabulary (possession chains) | events are ~1 s off the tracking clock, 148 rows out of order, duels have no team: needs re-syncing first |
+| (c) ball control from tracking (nearest player, distance, ball speed) | same for every provider; can grow into "time to ball" from pitch control | thresholds to calibrate; in-flight balls and duels are ambiguous |
+
+**We use (a).** A flip only counts if the new team keeps the ball for at
+least `POSSESSION_MIN_SPELL_S` (1 s). When it does, the switch is
+**back-dated** to the moment the new team got the ball. The rule works on
+*runs* (stretches of the same raw label) measured in **seconds**, so 5 and 25
+fps give the same phases (306 vs 300 switches, down from 384–390). Only about
+0.7% of live frames change label: this is a clean-up, not a revolution.
+`time_since_switch_s` is there for transition metrics (e.g. "first 5 s after
+a regain"). The function takes any per-frame team label, so a tracking-based
+label (option c) can be fed through the same hysteresis later.
+
+Tests: `test_possession_phase_ignores_short_flips` (known answer at 5 and 25
+fps) and `test_possession_phase_starts_fresh_each_period_and_skips_opening_blip`.
 
 ---
 
