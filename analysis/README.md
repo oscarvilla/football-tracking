@@ -23,6 +23,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `possession_diag.py` | How noisy is DFL's `BallPossession` flag? Do events share the tracking clock? | interim parquet + `players.parquet` + `events.parquet` |
 | `shape_by_spell.py` | Is flat line height caused by flag noise? | interim parquet + `players.parquet` |
 | `clock_scan.py` | Offset between event `time_s` and tracking `time_s` | interim parquet + `events.parquet` + `frames.parquet` |
+| `rerun_from_processed.py` | Re-run the transform tail + metrics on existing processed parquet (while parse doesn't fit in memory) and compare with the `*_5fps.csv` backups | `data/processed/<match>` |
 | `timeit.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed) | any command |
 
 Example:
