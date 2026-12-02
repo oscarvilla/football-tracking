@@ -1,0 +1,216 @@
+# How the pipeline works
+
+This is a guide to read once, slowly, with the code open beside it. Each
+section maps to one file in `src/football_tracking/`.
+
+```
+ Hugging Face (IDSSE)                                  your laptop / GCP
+ ────────────────────                                  ─────────────────
+  3 XML files per match
+        │
+        ▼
+ ┌──────────────┐   data/raw/idsse/*.xml   (immutable, never edited)
+ │ 1. ingest.py │
+ └──────┬───────┘
+        ▼
+ ┌──────────────┐   kloppy objects in memory
+ │ 2. parse.py  │   decisions: metres, centre origin, home attacks +x
+ └──────┬───────┘
+        ▼
+ ┌──────────────────┐  data/processed/<match>/{players,frames,positions,events}.parquet
+ │ 3. transform.py  │  wide → long, compute velocity & speed
+ └──────┬───────────┘
+        ▼
+ ┌──────────────┐   data/outputs/<match>/physical_summary.csv
+ │ 4. metrics.py│                         team_shape_summary.csv
+ └──────────────┘                         frame_p*.png
+```
+
+`pipeline.py` only calls the stages in order. `config.py` holds paths and
+constants. `plots.py` draws a frame on a pitch.
+
+---
+
+## Stage 1 — Ingest (`ingest.py`)
+
+**What it does:** downloads three XML files per match and saves them unchanged.
+
+| File | Contains | Size |
+|---|---|---|
+| `matchinformation` (meta) | teams, players, positions, pitch size, kick-off | small |
+| `events_raw` | passes, shots, tackles… tagged by human operators | medium |
+| `positions_raw_observed` (tracking) | x, y (and speed) of 22 players + ball, 25×/s | **large** (hundreds of MB) |
+
+**Ideas to take away**
+- *Raw is immutable.* All later stages can be rebuilt from raw. You fix code,
+  not data.
+- *Idempotent.* Running it twice doesn't download twice.
+- *Atomic write.* `.part` file, renamed at the end, so a broken connection
+  never leaves a half-file that looks complete.
+
+**Open one file and look at it.** Run `head -c 3000` on the tracking XML.
+You'll see `<FrameSet>` blocks: **one per object per half**, with a `<Frame>`
+per 0.04 s. So the XML is organised *by player*, not by moment in time. That's
+why parsing it ourselves would be painful, and why we use kloppy.
+
+---
+
+## Stage 2 — Parse (`parse.py`)
+
+**What it does:** `sportec.load_tracking(...)` reads the XML into kloppy's
+common model:
+
+```
+TrackingDataset
+ ├─ metadata: teams → players, periods, frame_rate, pitch_dimensions, orientation
+ └─ frames: [Frame(period, timestamp, ball_coordinates, ball_state,
+                   ball_owning_team, players_data{player → (x, y, speed)})]
+```
+
+The same model comes out for SkillCorner, PFF, Metrica… **This is the main
+reason to use kloppy:** everything after this stage works with any provider.
+
+### Decision 1: coordinate system → `secondspectrum`
+- **Metres**, so speed and distance are physical (m/s, km).
+- **Origin at the centre spot**: x ∈ [-52.5, 52.5], y ∈ [-34, 34] on a 105×68 pitch.
+
+Other common systems: Opta/StatsBomb use 0–100 or 0–120 units, where 1 unit
+in x ≠ 1 unit in y. You can't compute a speed in those units.
+
+### Decision 2: orientation → `STATIC_HOME_AWAY`
+In the raw data teams **swap ends at half-time**. If you average a centre
+back's x over the match without fixing this, you get ≈ 0 (the centre line):
+half the time at one end, half at the other. After the transform:
+
+- home defends **-x**, attacks **+x**, in both halves
+- away defends **+x**, attacks **-x**, in both halves
+
+Check it: open `data/outputs/<match>/frame_p1_*.png` and `frame_p2_*.png`.
+The blue team should look the same way round in both.
+
+Other options kloppy offers: `BALL_OWNING_TEAM` (whoever has the ball attacks
++x; good for possession models) and `ACTION_EXECUTING_TEAM` (for events).
+
+### sample_rate
+25 fps × ~95 min ≈ 140,000 frames × 23 objects ≈ 3.2 M positions. Parsing
+everything takes minutes and several GB of RAM. Use `--sample-rate 0.2`
+(5 fps) while exploring. Use all frames for final physical numbers:
+distances are slightly under-counted at low fps because curves become
+straight lines between samples.
+
+---
+
+## Stage 3 — Transform (`transform.py`)
+
+### The four tables
+
+| Table | Grain (one row =) | Key columns |
+|---|---|---|
+| `players` | player | player_id, team (home/away), name, position |
+| `frames` | frame | period_id, frame_id, time_s, ball_alive, possession, ball_x/y/z |
+| `positions` | player × frame | period_id, frame_id, player_id, team, x, y, vx, vy, speed |
+| `events` | event | event_type, time_s, team, player_id, x, y, end_x, end_y, result |
+
+**Join key** between `frames` and `positions`: `(period_id, frame_id)`.
+**Grain** is the most important property of any table. If you can't say in
+one sentence what one row is, the table is wrong.
+
+### Wide → long
+`to_df()` gives one row per frame and a column per player
+(`DFL-OBJ-002G3I_x`, …). We loop over players and stack them, so each player
+becomes rows rather than columns. After that, "anything per player" is a
+`groupby("player_id")`, and the schema is fixed. BigQuery needs that later.
+
+### Velocity and speed: `add_kinematics`
+1. **Smooth** x, y with a 0.3 s centred rolling mean. A 5 cm wobble over
+   0.04 s already looks like 1.25 m/s, and differentiating amplifies noise.
+2. **Differentiate:** `vx = Δx / Δt`, `vy = Δy / Δt`, `speed = √(vx² + vy²)`.
+3. **Break at gaps:** if Δt > 2.5× the normal step (substitution, missing data),
+   velocity is set to NaN. Otherwise a gap would turn into a fake sprint.
+   `test_kinematics_does_not_invent_sprint_across_gap` proves this.
+4. **Drop impossible speeds** (> 12.5 m/s ≈ 45 km/h).
+
+We keep DFL's own speed as `provider_speed`. **We found its unit by testing,
+not by trusting:** our speed and theirs correlate at 0.94, and the median
+ratio is 3.66 ≈ 3.6, so DFL reports km/h. That's written down as
+`test_our_speed_matches_provider_speed_in_kmh`.
+
+**Why compute our own when DFL gives one?** SkillCorner, PFF and others
+compute speed differently or not at all. Computing it ourselves means a
+"sprint" means the same thing for every provider.
+
+---
+
+## Stage 4 — Metrics (`metrics.py`)
+
+### `physical_summary`: validation first
+Distance, high-speed running (> 19.8 km/h), sprinting (> 25.2 km/h), top
+speed, km per 90. **Use it to sanity-check:**
+
+| Expect (elite outfield) | If you see instead | Likely cause |
+|---|---|---|
+| 9.5–12.5 km per 90 | 30+ km | speed in wrong units, or gaps not broken |
+| top speed 30–36 km/h | 50+ km/h | glitches, too little smoothing |
+| goalkeeper ~5 km | similar to outfield | positions mixed up between players |
+| ~95 min for starters | ~45 min | one period lost in parsing |
+
+### `team_shape_per_frame` / `team_shape_summary`: first tactical metric
+Per frame and team, goalkeeper excluded:
+
+- **width**: 90th − 10th percentile of y (robust to one touchline-hugger)
+- **length**: deepest to most advanced outfield player
+- **line_height**: own goal line → deepest outfield player (the defensive line)
+- **centroid_x**: average distance from own goal
+
+Then averaged **in possession** vs **out of possession**, ball in play only.
+Typical reading: "Team A defends with a line 30 m from goal and a 35 m-long
+block; in possession they stretch to 50 m wide."
+
+**Known limitations (good first improvements):**
+- Goalkeeper = `starting_position == Goalkeeper`. A substitute keeper would be
+  counted as outfield.
+- Red cards: frames with < 9 outfield players are dropped from the summary.
+- Possession in the DFL feed flips at every touch, including duels. A smoother
+  "possession phase" definition is a classic next step.
+
+---
+
+## Moving to GCP (later, nothing to do yet)
+
+The layout was chosen so this is a small change:
+
+| Local | GCP |
+|---|---|
+| `data/raw/` | Cloud Storage bucket `gs://<bucket>/raw/` |
+| `data/processed/*.parquet` | same files in GCS → BigQuery external or loaded tables (grains above = table design) |
+| `uv run python -m football_tracking.pipeline` | the same command in a container on **Cloud Run Jobs**, one job per match |
+| loop over 7 matches | Cloud Run Jobs tasks in parallel, or Cloud Workflows |
+| `FT_DATA_ROOT` env var | points at a mounted bucket (Cloud Run supports GCS volume mounts) |
+
+The code itself barely changes; only `config.py` and the deployment around it
+do.
+
+---
+
+## Exercises (the best way to really own this)
+
+Do them in order, in a notebook (`uv run --with jupyterlab jupyter lab`, or VS Code with the
+project's `.venv` as kernel), reading from `data/processed/J03WPY/`.
+
+1. **Grain check.** Load `positions.parquet`. How many rows per frame? Why not
+   always 22?
+2. **Orientation.** Average `x` per player. Do home defenders come out negative
+   and away defenders positive? Now re-run parse with `Orientation.HOME_AWAY`
+   and repeat. What happens to the centre backs?
+3. **Smoothing.** Re-run `add_kinematics` with `smoothing_s=0` and `=1.0`.
+   How do top speed and total distance change? Which would you trust?
+4. **Sample rate.** Run the pipeline with `--sample-rate 0.2` and with all
+   frames. Compare km per player. Explain the difference.
+5. **Join events to tracking.** For every `PASS` in `events`, find the nearest
+   frame by `period_id` + `time_s` and count how many opponents were within 5 m
+   of the passer. That's your first "pressure" metric.
+6. **Second match.** Run `--match J03WMX` (Köln vs Bayern). Compare Bayern's
+   line height with Düsseldorf's. Is it what you'd expect?
+
+Exercise 5 is the bridge to the next big step (pitch control / pressure
+models).

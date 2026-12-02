@@ -1,0 +1,58 @@
+# football-tracking
+
+A pipeline for football **tracking + event data**, starting with the open
+IDSSE dataset (7 Bundesliga / 2. Bundesliga 2022/23 matches, official DFL
+TRACAB tracking at 25 fps, CC-BY 4.0) and built on
+[kloppy](https://kloppy.pysport.org), so other providers (SkillCorner, PFF,
+Metrica) can be plugged in later.
+
+**Start here → [`docs/PIPELINE.md`](docs/PIPELINE.md)**: how each stage works,
+why each decision was made, and exercises.
+
+## Quickstart (laptop)
+
+```bash
+# 1. Install uv (once): https://docs.astral.sh/uv/getting-started/installation/
+curl -LsSf https://astral.sh/uv/install.sh | sh        # macOS / Linux
+# Windows (PowerShell): irm https://astral.sh/uv/install.ps1 | iex
+
+# 2. Install dependencies (creates .venv with the exact locked versions)
+cd football-tracking
+uv sync
+
+# 3. Check everything works (offline, ~1 s)
+uv run pytest -v
+
+# 4. Run one match: the first run downloads a few hundred MB of XML
+uv run python -m football_tracking.pipeline --match J03WPY --sample-rate 0.2
+```
+
+Outputs:
+
+```
+data/raw/idsse/                    raw DFL XML (downloaded once)
+data/processed/J03WPY/*.parquet    players, frames, positions, events
+data/outputs/J03WPY/               physical_summary.csv, team_shape_summary.csv, frame plots
+```
+
+## Layout
+
+```
+src/football_tracking/
+  config.py      paths, match list, thresholds
+  ingest.py      Stage 1: download raw files
+  parse.py       Stage 2: XML -> kloppy model (metres, home attacks +x)
+  transform.py   Stage 3: tidy tables + velocity/speed
+  metrics.py     Stage 4: physical summary, team shape
+  plots.py       draw a frame on a pitch
+  pipeline.py    runs the stages in order (CLI)
+tests/           facts the pipeline relies on (run with pytest)
+docs/            PIPELINE.md, the learning guide
+```
+
+## Data licence
+
+IDSSE: Bassek, M., Rein, R., Weber, H. & Memmert, D. *An integrated dataset of
+spatiotemporal and event data in elite soccer.* Sci Data 12, 195 (2025).
+https://doi.org/10.1038/s41597-025-04505-y, CC-BY 4.0. Credit it in anything
+you publish.

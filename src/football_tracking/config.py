@@ -1,0 +1,45 @@
+"""Central configuration: where data lives and which matches exist.
+
+Why a config module?
+    Every other module asks *this* file where to read and write. When we move
+    to GCP, only this file changes (DATA_ROOT becomes a mounted bucket or a
+    gs:// path) and the rest of the pipeline stays untouched.
+
+Override the data location without editing code:
+    export FT_DATA_ROOT=/some/other/folder
+"""
+
+import os
+from pathlib import Path
+
+# Root folder for all data. Defaults to ./data inside the project.
+DATA_ROOT = Path(os.environ.get("FT_DATA_ROOT", "data"))
+
+# Stage 1 output: provider files exactly as downloaded. Never edited by hand.
+RAW_DIR = DATA_ROOT / "raw" / "idsse"
+
+# Stage 3 output: clean, provider-independent tables (Parquet).
+PROCESSED_DIR = DATA_ROOT / "processed"
+
+# Stage 4 output: metrics and figures.
+OUTPUT_DIR = DATA_ROOT / "outputs"
+
+# The seven IDSSE matches (Bassek et al., Scientific Data 2025, CC-BY 4.0).
+# The value is the DFL competition id, which is part of the file names.
+IDSSE_MATCHES: dict[str, tuple[str, str]] = {
+    "J03WMX": ("DFL-COM-000001", "1. FC Köln vs. FC Bayern München"),
+    "J03WN1": ("DFL-COM-000001", "VfL Bochum 1848 vs. Bayer 04 Leverkusen"),
+    "J03WPY": ("DFL-COM-000002", "Fortuna Düsseldorf vs. 1. FC Nürnberg"),
+    "J03WOH": ("DFL-COM-000002", "Fortuna Düsseldorf vs. SSV Jahn Regensburg"),
+    "J03WQQ": ("DFL-COM-000002", "Fortuna Düsseldorf vs. FC St. Pauli"),
+    "J03WOY": ("DFL-COM-000002", "Fortuna Düsseldorf vs. F.C. Hansa Rostock"),
+    "J03WR9": ("DFL-COM-000002", "Fortuna Düsseldorf vs. 1. FC Kaiserslautern"),
+}
+
+# Speed thresholds (m/s). These are the common industry bands:
+#   high-speed running > 19.8 km/h, sprinting > 25.2 km/h.
+HSR_THRESHOLD_MS = 19.8 / 3.6  # 5.5 m/s
+SPRINT_THRESHOLD_MS = 25.2 / 3.6  # 7.0 m/s
+
+# Anything faster than this is a tracking glitch, not a footballer.
+MAX_PLAUSIBLE_SPEED_MS = 12.5

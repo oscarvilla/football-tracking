@@ -1,0 +1,102 @@
+"""Run the whole pipeline for one match:  ingest -> parse -> transform -> metrics.
+
+Usage
+    uv run python -m football_tracking.pipeline --match J03WPY --sample-rate 0.2
+    uv run python -m football_tracking.pipeline --match J03WPY            # all frames
+
+Each stage writes its output to disk, so you can stop after any stage and
+inspect the result in a notebook (see docs/PIPELINE.md).
+"""
+
+import argparse
+import time
+from pathlib import Path
+
+import pandas as pd
+
+from football_tracking import metrics, plots, transform
+from football_tracking.config import IDSSE_MATCHES, OUTPUT_DIR, PROCESSED_DIR
+from football_tracking.ingest import download_match
+from football_tracking.parse import load_match
+
+
+def run(
+    match_id: str,
+    meta_path: Path,
+    tracking_path: Path,
+    event_path: Path | None,
+    sample_rate: float | None = None,
+    limit: int | None = None,
+    processed_dir: Path = PROCESSED_DIR,
+    output_dir: Path = OUTPUT_DIR,
+) -> dict[str, pd.DataFrame]:
+    t0 = time.perf_counter()
+
+    # ---- Stage 2: parse --------------------------------------------------
+    parsed = load_match(match_id, meta_path, tracking_path, event_path, sample_rate, limit)
+    meta = parsed.tracking.metadata
+    print(f"[parse] {len(parsed.tracking):,} frames at {meta.frame_rate} fps "
+          f"(sample_rate={sample_rate}) in {time.perf_counter() - t0:.0f}s")
+
+    # ---- Stage 3: transform ----------------------------------------------
+    grounds = transform.team_ground_lookup(parsed.tracking)
+    players = transform.build_players(parsed.tracking, match_id)
+    frames, positions = transform.build_frames_and_positions(parsed.tracking, match_id)
+    positions = transform.add_kinematics(positions)
+    events = transform.build_events(parsed.events, match_id, grounds)
+
+    tables = {"players": players, "frames": frames, "positions": positions, "events": events}
+    out = processed_dir / match_id
+    out.mkdir(parents=True, exist_ok=True)
+    for name, df in tables.items():
+        if not df.empty:
+            df.to_parquet(out / f"{name}.parquet", index=False)
+    print(f"[transform] {len(positions):,} position rows, {len(events):,} events -> {out}")
+
+    # ---- Stage 4: metrics --------------------------------------------------
+    x_dim, y_dim = meta.pitch_dimensions.x_dim, meta.pitch_dimensions.y_dim
+    physical = metrics.physical_summary(positions, players)
+    shape = metrics.team_shape_per_frame(positions, frames, players, x_dim.min, x_dim.max)
+    shape_summary = metrics.team_shape_summary(shape)
+
+    res = output_dir / match_id
+    res.mkdir(parents=True, exist_ok=True)
+    physical.to_csv(res / "physical_summary.csv", index=False)
+    shape_summary.to_csv(res / "team_shape_summary.csv", index=False)
+
+    # One sanity plot from the middle of each half
+    for period_id, fr in frames[frames["ball_alive"]].groupby("period_id"):
+        mid = fr["frame_id"].iloc[len(fr) // 2]
+        plots.plot_frame(
+            positions, frames, period_id, mid,
+            pitch_length=x_dim.max - x_dim.min, pitch_width=y_dim.max - y_dim.min,
+            out_path=res / f"frame_p{period_id}_{mid}.png",
+            title=f"{IDSSE_MATCHES.get(match_id, ('', match_id))[1]} | period {period_id}",
+        )
+
+    print(f"[metrics] written to {res}  (total {time.perf_counter() - t0:.0f}s)")
+    return {**tables, "physical": physical, "shape_summary": shape_summary}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--match", default="J03WPY", choices=list(IDSSE_MATCHES))
+    ap.add_argument("--sample-rate", type=float, default=None,
+                    help="fraction of frames to keep, e.g. 0.2 = 5 fps (default: all)")
+    ap.add_argument("--limit", type=int, default=None, help="only the first N frames")
+    args = ap.parse_args()
+
+    # ---- Stage 1: ingest ---------------------------------------------------
+    paths = download_match(args.match)
+    result = run(args.match, paths["meta"], paths["tracking"], paths["event"],
+                 args.sample_rate, args.limit)
+
+    pd.set_option("display.width", 160)
+    print("\nPHYSICAL (top 5 per team by distance)")
+    print(result["physical"].groupby("team").head(5).round(1).to_string(index=False))
+    print("\nTEAM SHAPE (ball in play, metres)")
+    print(result["shape_summary"].to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()
