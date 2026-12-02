@@ -155,7 +155,8 @@ def test_team_shape_on_a_known_formation():
         "period_id": 1, "frame_id": 1, "team": "home",
         "player_id": [f"P{i}" for i in range(10)], "x": xs, "y": ys,
     })
-    frames = pd.DataFrame({"period_id": [1], "frame_id": [1], "ball_alive": [True], "possession": ["away"]})
+    frames = pd.DataFrame({"period_id": [1], "frame_id": [1], "ball_alive": [True],
+                           "possession_phase": ["away"], "ball_x": [0.0]})
     players = pd.DataFrame({"player_id": positions["player_id"], "position": "X"})
 
     shape = metrics.team_shape_per_frame(positions, frames, players, x_min=-52.5, x_max=52.5)
@@ -163,3 +164,33 @@ def test_team_shape_on_a_known_formation():
     assert row["line_height"] == pytest.approx(20)
     assert row["length"] == pytest.approx(40)
     assert row["phase"] == "out_of_possession"
+
+
+def test_team_shape_by_ball_third_on_a_known_example():
+    """Two frames, both teams in a flat line. Frame 1: ball at x = -40, i.e.
+    12.5 m from home's goal (home defensive third) and 92.5 m from away's goal
+    (away attacking third). Frame 2: ball on the centre spot (middle for both).
+    Home has the ball in frame 1, away in frame 2."""
+    ys = np.linspace(-25, 25, 10)
+    home = pd.DataFrame({"team": "home", "player_id": [f"H{i}" for i in range(10)], "x": -30.0, "y": ys})
+    away = pd.DataFrame({"team": "away", "player_id": [f"A{i}" for i in range(10)], "x": 20.0, "y": ys})
+    one_frame = pd.concat([home, away], ignore_index=True)
+    positions = pd.concat([one_frame.assign(period_id=1, frame_id=f) for f in (1, 2)], ignore_index=True)
+    frames = pd.DataFrame({
+        "period_id": [1, 1], "frame_id": [1, 2], "ball_alive": [True, True],
+        "possession_phase": ["home", "away"], "ball_x": [-40.0, 0.0],
+    })
+    players = pd.DataFrame({"player_id": positions["player_id"].unique(), "position": "X"})
+
+    shape = metrics.team_shape_per_frame(positions, frames, players, x_min=-52.5, x_max=52.5)
+    got = shape.set_index(["frame_id", "team"])
+    assert got.loc[(1, "home"), "ball_third"] == "defensive"
+    assert got.loc[(1, "away"), "ball_third"] == "attacking"
+    assert (got.loc[2, "ball_third"] == "middle").all()
+    assert got.loc[(1, "home"), "phase"] == "in_possession"
+    assert got.loc[(1, "home"), "line_height"] == pytest.approx(22.5)   # -30 is 22.5 m from -52.5
+    assert got.loc[(1, "away"), "line_height"] == pytest.approx(32.5)   # 20 is 32.5 m from +52.5
+
+    by_third = metrics.team_shape_summary(shape, by=("team", "phase", "ball_third"))
+    assert len(by_third) == 4  # each team: one frame in, one out, in different thirds
+    assert (by_third.groupby(["team", "phase"])["share_pct"].sum() == 100).all()

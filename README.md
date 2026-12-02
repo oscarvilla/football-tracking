@@ -32,7 +32,8 @@ Outputs:
 ```
 data/raw/idsse/                    raw DFL XML (downloaded once)
 data/processed/J03WPY/*.parquet    players, frames, positions, events
-data/outputs/J03WPY/               physical_summary.csv, team_shape_summary.csv, frame plots
+data/outputs/J03WPY/               physical_summary.csv, team_shape_summary.csv,
+                                   team_shape_by_third.csv, frame plots
 ```
 
 ## Layout
@@ -47,6 +48,7 @@ src/football_tracking/
   plots.py       draw a frame on a pitch
   pipeline.py    runs the stages in order (CLI)
 tests/           facts the pipeline relies on (run with pytest)
+analysis/        one-off investigations behind the docs (not pipeline stages)
 docs/            PIPELINE.md, the learning guide
 ```
 

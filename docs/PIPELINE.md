@@ -23,7 +23,8 @@ section maps to one file in `src/football_tracking/`.
         ▼
  ┌──────────────┐   data/outputs/<match>/physical_summary.csv
  │ 4. metrics.py│                         team_shape_summary.csv
- └──────────────┘                         frame_p*.png
+ └──────────────┘                         team_shape_by_third.csv
+                                          frame_p*.png
 ```
 
 `pipeline.py` only calls the stages in order. `config.py` holds paths and
@@ -213,16 +214,43 @@ Per frame and team, goalkeeper excluded:
 - **line_height**: own goal line → deepest outfield player (the defensive line)
 - **centroid_x**: average distance from own goal
 
-Then averaged **in possession** vs **out of possession**, ball in play only.
-Typical reading: "Team A defends with a line 30 m from goal and a 35 m-long
-block; in possession they stretch to 50 m wide."
+Then averaged **in possession** vs **out of possession** (from
+`possession_phase`, see Stage 3), ball in play only →
+`team_shape_summary.csv`. Typical reading: "Team A defends with a line 30 m
+from goal and a 35 m-long block; in possession they stretch to 50 m wide."
+
+### Split by ball third: `team_shape_by_third.csv`
+`team_shape_per_frame` also labels where the ball is **as seen from each
+team**: `defensive` (the third nearest its own goal), `middle` or
+`attacking`. `team_shape_summary(shape, by=("team", "phase", "ball_third"))`
+averages per team × phase × third. `share_pct` is the share of that team's
+phase spent with the ball in that third.
+
+**Why this split matters (J03WPY):** in the plain summary, line height is the
+same in and out of possession (home 36.9 vs 36.9 m, away 31.5 vs 31.8). That
+is **not** possession noise. Cleaning the flag moved it by ≤ 0.1 m, and so
+did keeping only stable spells (`analysis/shape_by_spell.py`). Split by
+third, the line is higher in possession **in every third**:
+
+| Line height, in − out | defensive | middle | attacking |
+|---|---|---|---|
+| home | +5.2 m | +3.8 m | +5.6 m |
+| away | +2.7 m | +3.5 m | +7.0 m |
+
+The averages hide this because the **mix** of thirds differs. In possession,
+a team spends 31–36% of its time building up from its own third (deep line).
+Out of possession, it spends 31–36% of its time with the ball in its
+attacking third, pressing the opponent's build-up (high line). Each phase is
+weighted towards a different third, so the match averages cancel. This is
+Simpson's paradox: **a pooled average can hide a difference that holds in
+every subgroup.** Always ask what the mix is before comparing two averages.
 
 **Known limitations (good first improvements):**
 - Goalkeeper = `starting_position == Goalkeeper`. A substitute keeper would be
   counted as outfield.
 - Red cards: frames with < 9 outfield players are dropped from the summary.
-- Possession in the DFL feed flips at every touch, including duels. A smoother
-  "possession phase" definition is a classic next step.
+- Thirds are fixed 35 m bands. Line height still drifts with the ball
+  *within* a third; a regression on ball depth would remove that too.
 
 ---
 

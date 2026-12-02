@@ -59,11 +59,13 @@ def run(
     physical = metrics.physical_summary(positions, players)
     shape = metrics.team_shape_per_frame(positions, frames, players, x_dim.min, x_dim.max)
     shape_summary = metrics.team_shape_summary(shape)
+    shape_by_third = metrics.team_shape_summary(shape, by=("team", "phase", "ball_third"))
 
     res = output_dir / match_id
     res.mkdir(parents=True, exist_ok=True)
     physical.to_csv(res / "physical_summary.csv", index=False)
     shape_summary.to_csv(res / "team_shape_summary.csv", index=False)
+    shape_by_third.to_csv(res / "team_shape_by_third.csv", index=False)
 
     # One sanity plot from the middle of each half
     for period_id, fr in frames[frames["ball_alive"]].groupby("period_id"):
@@ -76,7 +78,8 @@ def run(
         )
 
     print(f"[metrics] written to {res}  (total {time.perf_counter() - t0:.0f}s)")
-    return {**tables, "physical": physical, "shape_summary": shape_summary}
+    return {**tables, "physical": physical, "shape_summary": shape_summary,
+            "shape_by_third": shape_by_third}
 
 
 def main() -> None:
@@ -97,6 +100,8 @@ def main() -> None:
     print(result["physical"].groupby("team").head(5).round(1).to_string(index=False))
     print("\nTEAM SHAPE (ball in play, metres)")
     print(result["shape_summary"].to_string(index=False))
+    print("\nTEAM SHAPE BY BALL THIRD (share_pct = share of that team's phase)")
+    print(result["shape_by_third"].to_string(index=False))
 
 
 if __name__ == "__main__":
