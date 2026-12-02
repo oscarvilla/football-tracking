@@ -14,35 +14,66 @@ import pytest
 from kloppy.domain import Orientation
 
 from football_tracking import metrics, transform
-from football_tracking.parse import load_match
+from football_tracking.parse import READERS, load_match
 
 FIX = Path(__file__).parent / "fixtures"
 
 
-@pytest.fixture(scope="module")
-def parsed():
+def _load(reader: str, sample_rate: float | None = None):
     return load_match(
-        "FIXTURE", FIX / "sportec_meta.xml", FIX / "sportec_positional.xml", FIX / "sportec_events.xml"
+        "FIXTURE", FIX / "sportec_meta.xml", FIX / "sportec_positional.xml", FIX / "sportec_events.xml",
+        sample_rate=sample_rate, reader=reader,
     )
+
+
+@pytest.fixture(scope="module", params=READERS)
+def parsed(request):
+    """Every test using this runs once per reader: both must satisfy the same facts."""
+    return _load(request.param)
 
 
 @pytest.fixture(scope="module")
 def tables(parsed):
-    frames, positions = transform.build_frames_and_positions(parsed.tracking, "FIXTURE")
+    frames, positions = transform.build_frames_and_positions(parsed.tracking, parsed.meta, "FIXTURE")
     return frames, transform.add_kinematics(positions)
 
 
 # ---- Stage 2: parse -------------------------------------------------------
 
 def test_coordinates_are_metres_centred(parsed):
-    dims = parsed.tracking.metadata.pitch_dimensions
-    assert dims.x_dim.min == -dims.x_dim.max  # origin at the centre spot
-    assert dims.unit.value == "m"
+    half = parsed.meta.pitch_length / 2
+    xs = parsed.tracking.filter(regex=r"^DFL-OBJ-.*_x$").stack()
+    assert 90 <= parsed.meta.pitch_length <= 120  # metres, not 0-1 or 0-100 units
+    assert xs.min() < 0 < xs.max()  # origin at the centre spot
+    assert xs.abs().max() <= half + 5  # nobody far outside the pitch
 
 
-def test_orientation_is_static(parsed):
-    assert parsed.tracking.metadata.orientation == Orientation.STATIC_HOME_AWAY
+def test_orientation_is_static(parsed, tables):
+    """Home stands left of away (home attacks +x), measured on frames where
+    both teams have someone on the pitch. (The tiny fixture only has such
+    frames in period 1; both halves of J03WPY were checked, see PIPELINE.md.)"""
+    _, positions = tables
+    per_frame = positions.groupby(["period_id", "frame_id", "team"])["x"].mean().unstack().dropna()
+    mean_x = per_frame.groupby("period_id").mean()
+    assert len(mean_x) >= 1
+    assert (mean_x["home"] < mean_x["away"]).all()
     assert parsed.events.metadata.orientation == Orientation.STATIC_HOME_AWAY
+
+
+@pytest.mark.parametrize("sample_rate", [None, 0.2])
+def test_stream_reader_matches_kloppy(sample_rate):
+    """The streaming reader must give exactly kloppy's tables (to float precision).
+    The fixture rotates period 2 (home starts on the left); J03WPY rotates
+    period 1, which was checked once on the full match (docs/PIPELINE.md)."""
+    out = {}
+    for reader in READERS:
+        p = _load(reader, sample_rate)
+        out[reader] = transform.build_frames_and_positions(p.tracking, p.meta, "FIXTURE")
+        assert (p.meta.pitch_length, p.meta.pitch_width, p.meta.frame_rate) == (
+            out.get("meta", (p.meta.pitch_length, p.meta.pitch_width, p.meta.frame_rate)))
+        out["meta"] = (p.meta.pitch_length, p.meta.pitch_width, p.meta.frame_rate)
+    for i, name in enumerate(("frames", "positions")):
+        pd.testing.assert_frame_equal(out["stream"][i], out["kloppy"][i], check_exact=False, rtol=0, atol=1e-9)
 
 
 # ---- Stage 3: transform ---------------------------------------------------

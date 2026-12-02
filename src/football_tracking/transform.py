@@ -1,4 +1,4 @@
-"""Stage 3 - TRANSFORM: kloppy objects -> four tidy tables (Parquet).
+"""Stage 3 - TRANSFORM: parsed match -> four tidy tables (Parquet).
 
 Data model (one row = one thing; it maps 1:1 to BigQuery tables later)
 
@@ -9,8 +9,8 @@ Data model (one row = one thing; it maps 1:1 to BigQuery tables later)
     events     one row per event           pass/shot/... with location
 
 Wide vs long
-    kloppy's ``to_df()`` returns a WIDE table: one row per frame, two columns
-    per player (``<id>_x``, ``<id>_y``). That's handy for plotting a single
+    Parse hands over a WIDE table: one row per frame, columns per player
+    (``<id>_x``, ``<id>_y``, ``<id>_s``), whichever reader produced it. That's handy for plotting a single
     frame, but awkward for analysis: "average speed per player" needs 22
     column operations. In LONG format it's one ``groupby("player_id")``. Long
     format also has a fixed schema, whatever the number of players, which is
@@ -32,19 +32,18 @@ import math
 
 import numpy as np
 import pandas as pd
-from kloppy.domain import TrackingDataset
-
 from football_tracking.config import MAX_PLAUSIBLE_SPEED_MS, POSSESSION_MIN_SPELL_S
+from football_tracking.parse import MatchMeta
 
 
-def team_ground_lookup(dataset: TrackingDataset) -> dict[str, str]:
+def team_ground_lookup(meta: MatchMeta) -> dict[str, str]:
     """team_id -> 'home' / 'away'."""
-    return {team.team_id: team.ground.value for team in dataset.metadata.teams}
+    return {team.team_id: team.ground.value for team in meta.teams}
 
 
-def build_players(dataset: TrackingDataset, match_id: str) -> pd.DataFrame:
+def build_players(meta: MatchMeta, match_id: str) -> pd.DataFrame:
     rows = []
-    for team in dataset.metadata.teams:
+    for team in meta.teams:
         for p in team.players:
             rows.append(
                 {
@@ -63,20 +62,18 @@ def build_players(dataset: TrackingDataset, match_id: str) -> pd.DataFrame:
 
 
 def build_frames_and_positions(
-    dataset: TrackingDataset, match_id: str
+    wide: pd.DataFrame, meta: MatchMeta, match_id: str
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Split kloppy's wide table into a frame table and a long position table."""
-    wide = dataset.to_df(engine="pandas")
-    grounds = team_ground_lookup(dataset)
+    """Split parse's wide table into a frame table and a long position table."""
+    grounds = team_ground_lookup(meta)
 
     frames = pd.DataFrame(
         {
             "match_id": match_id,
             "period_id": wide["period_id"].astype("int8"),
             "frame_id": wide["frame_id"],
-            # seconds since the start of the period
-            "time_s": wide["timestamp"].dt.total_seconds(),
-            "ball_alive": wide["ball_state"] == "alive",
+            "time_s": wide["time_s"],  # seconds since the start of the period
+            "ball_alive": wide["ball_alive"],
             "possession": wide["ball_owning_team_id"].map(grounds),  # home/away
             "ball_x": wide["ball_x"],
             "ball_y": wide["ball_y"],
@@ -85,9 +82,9 @@ def build_frames_and_positions(
     )
 
     # Wide -> long: one small table per player, then stack them.
-    keys = wide[["period_id", "frame_id", "timestamp"]]
+    keys = wide[["period_id", "frame_id", "time_s"]]
     pieces = []
-    for team in dataset.metadata.teams:
+    for team in meta.teams:
         for p in team.players:
             x_col, y_col, s_col = f"{p.player_id}_x", f"{p.player_id}_y", f"{p.player_id}_s"
             if x_col not in wide:
@@ -96,7 +93,7 @@ def build_frames_and_positions(
                 {
                     "period_id": keys["period_id"].astype("int8"),
                     "frame_id": keys["frame_id"],
-                    "time_s": keys["timestamp"].dt.total_seconds(),
+                    "time_s": keys["time_s"],
                     "player_id": p.player_id,
                     "team": team.ground.value,
                     "x": wide[x_col],
