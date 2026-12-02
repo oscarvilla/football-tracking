@@ -45,6 +45,6 @@ threading.Thread(target=sample, daemon=True).start()
 rc = proc.wait()
 wall = time.perf_counter() - t0
 ru = resource.getrusage(resource.RUSAGE_CHILDREN)
-print(f"\n[timeit] exit={rc} wall={wall:.1f}s user={ru.ru_utime:.1f}s sys={ru.ru_stime:.1f}s "
+print(f"\n[measure] exit={rc} wall={wall:.1f}s user={ru.ru_utime:.1f}s sys={ru.ru_stime:.1f}s "
       f"peak_rss(getrusage)={ru.ru_maxrss / 1024:.0f} MB peak_rss(sampled)={peak:.0f} MB", flush=True)
 sys.exit(rc)

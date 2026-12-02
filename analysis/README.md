@@ -27,7 +27,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `check_stream_vs_kloppy.py` | Does the streaming reader reproduce kloppy on a real match? | J03WPY XML + `data/interim/J03WPY/kloppy_5fps/` |
 | `top_speed.py` | Which top-speed statistic: percentile, max, or peak over w seconds? | processed dir(s) at 25 and 5 fps |
 | `space_control_check.py` | Space control: how fast, and does sampling 1 frame/s lose anything vs 5 frames/s? | `data/processed/<match>` |
-| `timeit.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed) | any command |
+| `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
 Example:
 
