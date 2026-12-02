@@ -132,6 +132,7 @@ def sync_events(
     events = events.drop(columns=[c for c in out.columns if c != "event_id" and c in events.columns])
     events = events.merge(out, on="event_id", how="left")
 
-    first = frames.groupby("period_id")["frame_id"].min()
-    events["synced_time_s"] = (events["synced_frame_id"] - events["period_id"].map(first)) / SYNC_FPS
+    # The synced frame identifies the half by itself (frame ids restart high in
+    # each half), so take its time from `frames`, not from the event's period.
+    events["synced_time_s"] = events["synced_frame_id"].map(frames.set_index("frame_id")["time_s"])
     return events

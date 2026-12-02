@@ -1,6 +1,6 @@
 """How far are DFL event times from the true moment, before any clever sync?
 
-usage: python analysis/sync_baseline.py <elastic_benchmark_dir> <match_id> <tracking_xml>
+usage: python analysis/sync_baseline.py <elastic_benchmark_dir> <match_id> <tracking_xml> <event_xml>
 
 Ground truth: ELASTIC's benchmark (github.com/hyunsungkim-ds/elastic,
 benchmark/{unsynced,gt}/<match>.parquet, CC BY 4.0). Three annotators timed
@@ -9,8 +9,8 @@ every event by hand on the tracking replay; the median is the truth
 (`utc_timestamp`).
 
 Candidates, each mapping an event's raw time to a tracking frame:
-  kickoff     what the pipeline does now: each half's kick-off event = the
-              half's first tracking frame (kloppy's time_s for both)
+  kickoff     kloppy's clocks: each half's KickOff event = the half's first
+              tracking frame (time_s = 0 in both tables)
   wallclock   DFL's absolute clocks: tracking frame N has timestamp T, so
               frame = first_frame + (EventTime - T_first) * fps
   wallclock+c wallclock shifted by the median error of that half: the best a
@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 FPS = 25
-bench, match_id, tracking_xml = sys.argv[1:4]
+bench, match_id, tracking_xml, event_xml = sys.argv[1:5]
 
 
 def ball_frame_times(path: str) -> pd.DataFrame:
@@ -57,7 +57,12 @@ ev = raw.assign(gt_frame=gt["frame_id"])
 ev["utc"] = ev["utc_timestamp"]
 f0 = ev["period_id"].map(first["N"])
 t0 = ev["period_id"].map(first["T"])
-kickoff_utc = ev.groupby("period_id")["utc"].transform("min")
+# DFL's KickOff events (the benchmark's first event of a half is not always the kick-off)
+from football_tracking.sync.sportec_events import load_event_data  # noqa: E402
+raw_ev = load_event_data(event_xml)
+kickoffs = raw_ev[raw_ev["set_piece_type"] == "KickOff"].groupby("period_id")["utc_timestamp"].first()
+print("KickOff events:", kickoffs.to_dict(), "\n")
+kickoff_utc = ev["period_id"].map(kickoffs)
 
 pred = {
     "kickoff": f0 + ((ev["utc"] - kickoff_utc).dt.total_seconds() * FPS).round(),

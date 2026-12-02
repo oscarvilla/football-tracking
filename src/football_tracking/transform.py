@@ -22,6 +22,10 @@ Kinematics
     method for every provider) and keep DFL's value as ``provider_speed`` to
     check ours against.
 
+Event clock
+    ``add_event_clock`` keeps DFL's wall-clock event time and fixes the period
+    of events DFL logged late. Syncing events to frames is in ``event_sync.py``.
+
 Possession phases
     The provider's possession flag flips at contested touches. ``add_possession_phase``
     keeps it as ``possession`` and adds ``possession_phase``: the same flag
@@ -273,3 +277,34 @@ def build_events(parsed_events, match_id: str, grounds: dict[str, str]) -> pd.Da
         "coordinates_x": "x", "coordinates_y": "y",
         "end_coordinates_x": "end_x", "end_coordinates_y": "end_y",
     })
+
+
+def add_event_clock(events: pd.DataFrame, event_path) -> pd.DataFrame:
+    """Add DFL's wall-clock ``utc_timestamp`` and fix the period of late-logged events.
+
+    kloppy puts an event in the period it appears under in the XML. Events that
+    DFL appended later (corrections) end up in the second half with a negative
+    ``time_s`` (J03WPY: 13 events, e.g. a recovery at 11:02 UTC labelled
+    period 2, time_s = -3,654 s). Here the period comes from the time instead:
+    between that half's KickOff and FinalWhistle events (ELASTIC's rule, see
+    ``sync.sportec_events.load_event_data``). ``time_s`` is recomputed on
+    kloppy's clock: zero at the half's KickOff event. Events kloppy creates
+    itself (BALL_OUT) have no DFL time and keep kloppy's values.
+    """
+    from football_tracking.sync.sportec_events import load_event_data  # DFL-specific parser
+
+    raw = load_event_data(str(event_path))[["event_id", "period_id", "utc_timestamp"]]
+    raw = raw[raw["period_id"] > 0].rename(columns={"period_id": "dfl_period_id"})
+    raw["event_id"] = raw["event_id"].astype(str)
+    events = events.drop(columns=["utc_timestamp"], errors="ignore").merge(raw, on="event_id", how="left")
+
+    # kloppy's zero per period, measured on the events whose period agrees
+    agree = events["period_id"] == events["dfl_period_id"]
+    zero = (events.loc[agree, "utc_timestamp"] - pd.to_timedelta(events.loc[agree, "time_s"], unit="s")) \
+        .groupby(events.loc[agree, "period_id"]).median()
+
+    fix = events["dfl_period_id"].notna() & ~agree
+    events.loc[fix, "period_id"] = events.loc[fix, "dfl_period_id"].astype(int)
+    events.loc[fix, "time_s"] = (
+        events.loc[fix, "utc_timestamp"] - events.loc[fix, "period_id"].map(zero)).dt.total_seconds()
+    return events.drop(columns="dfl_period_id")

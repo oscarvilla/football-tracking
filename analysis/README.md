@@ -27,6 +27,8 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `check_stream_vs_kloppy.py` | Does the streaming reader reproduce kloppy on a real match? | J03WPY XML + `data/interim/J03WPY/kloppy_5fps/` |
 | `top_speed.py` | Which top-speed statistic: percentile, max, or peak over w seconds? | processed dir(s) at 25 and 5 fps |
 | `space_control_check.py` | Space control: how fast, and does sampling 1 frame/s lose anything vs 5 frames/s? | `data/processed/<match>` |
+| `sync_baseline.py` | How far are DFL's logged event times from the hand-timed truth, with timestamps alone? | ELASTIC benchmark dir + raw tracking and event XML |
+| `elastic_benchmark.py` | Does our copy of ELASTIC, fed with our tables, reproduce the paper? Also on raw DFL events | ELASTIC benchmark dir + `data/processed/<match>` + raw event (and meta) XML |
 | `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
 Example:
@@ -61,10 +63,21 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
 - **Flat line height is not flag noise:** it is a composition effect.
   Within every ball third, the line is 3–7 m higher in possession, but in
   possession teams spend more time building up from their own third.
-- **Events vs tracking:** about 1 s clock offset (tracking frame 10000 is 1.01 s
-  after the kick-off event), 148 events out of time order, and 292 events
+- **Events vs tracking:** DFL's KickOff event is logged ~1 s before the first
+  tracking frame in both halves (1.01 s and 0.95 s), 148 events out of time order, and 292 events
   without a team (all 208 duels).
 - **Space control (pitch control):** ~300 surfaces/s on this laptop with the
   JAX engine; one per second of live play = 3,350 surfaces in 11 s. 1 s vs
   0.2 s sampling: ≤ 0.3 percentage points in every team × phase × zone. Full
   25 fps pipeline with space control: 47 s / 1.7 GB.
+- **Event times are noise, not offset:** against 1,202 hand-timed J03WPY events
+  (ELASTIC benchmark), the logged time is a median 0.4–0.7 s late; the best
+  constant shift per half still leaves a median 0.8–1.0 s error.
+- **ELASTIC on our tables** reproduces the paper: 96.3% of starts and 95.1% of
+  receptions within 2 frames (paper 96.5% / 95.2%); 96.1% / 93.4% on DFL's raw
+  events. ~70 s per match. Full pipeline with sync: 113 s / 2.0 GB.
+- **kloppy period bug:** 13 late-logged first-half events come out as
+  second-half events with negative `time_s`; `transform.add_event_clock` fixes it.
+
+Ground truth for the sync scripts: `git clone https://github.com/hyunsungkim-ds/elastic`
+(the `benchmark/` folder, CC BY 4.0). It is not copied into this repo.

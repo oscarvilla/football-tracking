@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from football_tracking import metrics, plots, space_control, transform
+from football_tracking import event_sync, metrics, plots, space_control, transform
 from football_tracking.config import IDSSE_MATCHES, OUTPUT_DIR, PROCESSED_DIR
 from football_tracking.ingest import download_match
 from football_tracking.parse import READERS, load_match
@@ -48,6 +48,19 @@ def run(
     frames = transform.add_possession_phase(frames)
     positions = transform.add_kinematics(positions)
     events = transform.build_events(parsed.events, match_id, grounds)
+    if not events.empty and event_path is not None:
+        events = transform.add_event_clock(events, event_path)
+    if events.empty:
+        pass
+    elif sample_rate not in (None, 1.0):
+        print("[transform] event sync skipped: ELASTIC needs all frames (25 fps)")
+    else:
+        t_sync = time.perf_counter()
+        events = event_sync.sync_events(events, event_path, meta_path, frames, positions, players,
+                                        meta.pitch_length, meta.pitch_width)
+        n = events["synced_frame_id"].notna().sum()
+        print(f"[transform] synced {n:,} of {len(events):,} events to tracking frames "
+              f"in {time.perf_counter() - t_sync:.0f}s")
 
     tables = {"players": players, "frames": frames, "positions": positions, "events": events}
     out = processed_dir / match_id

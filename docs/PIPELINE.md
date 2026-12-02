@@ -19,6 +19,7 @@ section maps to one file in `src/football_tracking/`.
         ▼
  ┌──────────────────┐  data/processed/<match>/{players,frames,positions,events}.parquet
  │ 3. transform.py  │  wide → long, compute velocity & speed
+ │    event_sync    │  every event on its tracking frame (+ sync/, ELASTIC)
  └──────┬───────────┘
         ▼
  ┌──────────────────┐  data/outputs/<match>/physical_summary.csv
@@ -150,8 +151,10 @@ Other options kloppy offers: `BALL_OWNING_TEAM` (whoever has the ball attacks
 stream reader the full match takes 32 s and 1.5 GB, so **all frames is the
 default**. `--sample-rate 0.2` (5 fps) still works (26 s, 0.56 GB) when
 memory is tight. Parsing takes ~21 s either way: that's the time to scan
-370 MB of XML. Space control adds ~11 s at either rate: 47 s / 1.7 GB at
-25 fps, 41 s / 0.85 GB at 5 fps, and its shares agree within 0.1 points.
+370 MB of XML. Space control adds ~11 s at either rate, and its shares agree
+within 0.1 points. Event sync adds ~70 s and runs at 25 fps only (its windows
+are in frames). The full run: 113 s / 2.0 GB at 25 fps, 41 s / 0.85 GB at
+5 fps without sync.
 
 **Measured on J03WPY (`analysis/compare_fps.py`):** 5 → 25 fps
 changes outfield distance by −0.1%, HSR by −0.7%, sprint by −1.5% and top
@@ -172,9 +175,11 @@ more for what comes next: pitch control needs velocities at the native rate.
 | `players` | player | player_id, team (home/away), name, position, provider_position (raw DFL code) |
 | `frames` | frame | period_id, frame_id, time_s, ball_alive, possession (raw flag), possession_phase, time_since_switch_s, ball_x/y/z |
 | `positions` | player × frame | period_id, frame_id, player_id, team, x, y, vx, vy, speed |
-| `events` | event | event_type, time_s, team, player_id, x, y, end_x, end_y, result |
+| `events` | event | event_type, time_s (logged), utc_timestamp, team, player_id, x, y, end_x, end_y, result, spadl_type, synced_frame_id, receive_frame_id, sync_score, synced_time_s |
 
 **Join key** between `frames` and `positions`: `(period_id, frame_id)`.
+An event joins the tracking on `synced_frame_id` (or `receive_frame_id`) =
+`frame_id`. Never join on the logged `time_s` (see Event sync below).
 **Grain** is the most important property of any table. If you can't say in
 one sentence what one row is, the table is wrong.
 
@@ -229,7 +234,7 @@ flag agrees with that player's team only 47% of the time: contested duels.
 | Option | Pros | Cons |
 |---|---|---|
 | (a) smooth the provider flag (minimum duration / hysteresis) | simple, testable, keeps the provider's meaning | only as good as the flag; not every provider has one |
-| (b) sequences from the events table | analysts' vocabulary (possession chains) | events are ~1 s off the tracking clock, 148 rows out of order, duels have no team: needs re-syncing first |
+| (b) sequences from the events table | analysts' vocabulary (possession chains) | logged times are ~0.5 s late with a wide spread, 148 rows out of order, duels have no team: use `synced_frame_id` (Event sync) |
 | (c) ball control from tracking (nearest player, distance, ball speed) | same for every provider; can grow into "time to ball" from pitch control | thresholds to calibrate; in-flight balls and duels are ambiguous |
 
 **We use (a).** A flip only counts if the new team keeps the ball for at
@@ -244,6 +249,92 @@ label (option c) can be fed through the same hysteresis later.
 
 Tests: `test_possession_phase_ignores_short_flips` (known answer at 5 and 25
 fps) and `test_possession_phase_starts_fresh_each_period_and_skips_opening_blip`.
+
+### Event clock: `add_event_clock`
+kloppy puts each event in the period it appears under in the XML. DFL appends
+corrections at the end of the file, so 13 first-half events of J03WPY came
+out as second-half events with a negative `time_s` (e.g. a recovery at
+11:02 UTC, `time_s` = −3,654 s). `add_event_clock` keeps DFL's wall-clock
+`EventTime` as `utc_timestamp`. It takes the period from that time (between
+the half's KickOff and FinalWhistle) and recomputes `time_s` on kloppy's
+clock, where zero is the half's KickOff event. Events kloppy creates itself
+(`BALL_OUT`) have no DFL time and keep kloppy's values.
+Test: `test_event_clock_moves_a_late_logged_event_back_to_its_half`.
+
+### Event sync: `event_sync.py` + the `sync/` package (ELASTIC)
+**Why.** DFL events are typed in by operators during the match, so their
+times are approximate. Measured against 1,202 events of J03WPY that three
+people timed frame by frame (the ELASTIC benchmark, see below), the logged
+time is a median 0.4–0.7 s late, and only 31–39% of events are within 0.5 s.
+5% are more than 4.8 s off. It is not a clock offset: even the best single
+shift per half leaves a median error of 0.8–1.0 s
+(`analysis/sync_baseline.py`). The KickOff event itself is logged ~1 s
+before the first tracking frame in both halves. Any metric that joins an
+event to the tracking ("where were the opponents when he passed?") needs
+the frame of the actual touch.
+
+**The method we copied: ELASTIC** (Kim et al., CIKM 2026,
+github.com/hyunsungkim-ds/elastic, MPL-2.0). It was built and benchmarked on
+this very dataset. It does not trust the logged time or location, only the
+order of events, and reads the trajectories instead:
+
+1. **Episodes.** It cuts the match into stretches of continuous live play
+   and aligns each one separately.
+2. **End points.** It inserts virtual events: `control` (the next player
+   receives) between two actions of different players, `out` before throw-ins,
+   goal kicks and corners, and `goal` after a scored shot. This is how a pass
+   gets a receive frame as well as a kick frame.
+3. **Candidate frames.** It keeps only frames where a touch is physically
+   possible: a player is at their closest to the ball (≤ 3 m, ball ≤ 4 m
+   high), the ball's acceleration peaks, or the ball crosses a line.
+4. **Scores.** Each event × candidate pair gets a score in [0, 1], an equal
+   mix of ball acceleration, player–ball distance, how far the ball travels
+   after a kick (or before a reception) and how the distance is changing. The
+   score is 0 if the candidate belongs to another player.
+5. **Alignment.** Needleman–Wunsch, the DNA sequence-alignment algorithm,
+   picks the best-scoring matching that keeps events in order. Two events may
+   share a frame (a dispossession and its tackle). A match scoring < 0.5 is
+   left unsynced rather than guessed.
+
+The step from DFL's vocabulary to these action types matters too
+(`sync/sportec_events.py`). DFL's catch-all "OtherBallAction" is resolved
+from its neighbours. A touch by the intended receiver of a failed pass is an
+interception; one next to a ground duel is a tackle or a dispossession.
+
+**Why copy it rather than write our own?** It has the best published accuracy
+on our data, and the authors' hand-timed events let us check our copy
+exactly. ETSY (KU Leuven) and DataBallPy score each event in a time window
+and rely on the logged event *location*. That location is often nearer the
+reception than the kick. The paper reports 54% and 75% of starts within 2
+frames for them, against 96.5% for ELASTIC.
+
+**Checked on our tables** (`analysis/elastic_benchmark.py`, J03WPY):
+
+| Input events | Event starts within 2 frames (0.08 s) | Receptions within 2 frames | Unsynced |
+|---|---|---|---|
+| authors' corrected list (1,202) | 96.3% (paper, 3 matches: 96.5%) | 95.1% (paper: 95.2%) | 0.6% |
+| DFL's raw events, as in the pipeline (1,131 shared) | 96.1% | 93.4% | 0.5% |
+
+**What lands in `events`** (grain unchanged: one row per event). The new
+columns are NaN for events ELASTIC doesn't handle: cards, substitutions,
+DFL's `Delete` records, duel summaries (`TacklingGame`) and kloppy's
+`BALL_OUT`.
+- `spadl_type`: the action type ELASTIC used (pass, interception, tackle…).
+- `synced_frame_id` / `synced_time_s`: when the action really happened.
+- `receive_frame_id`: when a pass, cross, shot… was received. It is set only
+  if a later event shows who touched next, so the last action before a
+  stoppage often has none.
+- `sync_score`: the alignment score.
+
+J03WPY: 1,155 of 1,572 events synced, 98% of passes, 96% with a receive frame.
+
+**Glue we wrote** (`event_sync.py`): ELASTIC's inputs come from our `frames`
+and `positions`. The origin moves to the bottom-left corner (ELASTIC's
+convention), players get ids like `home_23`, and ELASTIC computes its own
+Savitzky–Golay velocities so its tuned thresholds still hold. Two pandas-3
+details are handled: text columns as `object` and times in nanoseconds.
+Test: `test_two_passes_land_on_their_kick_and_reception_frames`, a synthetic
+clip whose logged times are 0.7 s late and 0.5 s early.
 
 ---
 
@@ -398,9 +489,9 @@ Two readings:
 
 **Known limitations (good next steps):**
 - Per-player `v_max` from `peak_speed`, then check how much the shares move.
-- Pass probability: needs passes synced to tracking (events are ~1 s off, see
-  `analysis/clock_scan.py`), then pitch control at the receiver + the
-  recalibration.
+- Pass probability: now possible. Passes have `synced_frame_id` and
+  `receive_frame_id` (Stage 3, Event sync), so pitch control can be read at
+  the receiver at the kick frame, then recalibrated.
 - The goalkeeper counts like any player, so each team "owns" its box.
 
 ---
@@ -442,6 +533,9 @@ Numbers are from J03WPY.
 | `team_shape_by_third.csv` | team × phase × ball third | `share_pct` | Share of that team's phase spent with the ball in that third |
 | `space_control_summary.csv` | team × phase × zone | `control_pct` | % of that zone the team would reach first. Home + away = 100 in the same area |
 | `space_control_by_ball_third.csv` | team × phase × ball third × zone | `control_pct` | The same, split by where the ball is |
+| `events.parquet` | event | `synced_frame_id` | The tracking frame of the actual touch (ELASTIC). Join to `frames`/`positions` on it, never on the logged `time_s` |
+| | | `receive_frame_id` | For passes and other kicks: the frame the next player received the ball |
+| | | `sync_score` | ELASTIC's alignment score in [0, 1]; below 0.5 the event is left unsynced |
 
 `phase` is `in_possession` / `out_of_possession` from `possession_phase`.
 `ball_third` and `zone` are seen from the team: `defensive` = nearest its
@@ -468,6 +562,10 @@ own goal.
 | Space control: players | Same speed/acceleration/reaction for everyone | No per-player fit yet: control reflects positions and movement | — |
 | Space control: sampling | One frame per second of live play | Control changes slowly | 1 s vs 0.2 s: ≤ 0.3 points; 11 s instead of 52 s |
 | Space control: no recalibration | The 1.275 bias is for pass probabilities | On symmetric space control it would favour home | — |
+| Event clock | Period and `time_s` from DFL's `EventTime` | kloppy files late-logged corrections under the wrong half | 13 events of J03WPY moved back to period 1 |
+| Event sync: need | Sync every event to its frame | Logged times are operator-typed: median 0.4–0.7 s late, 5% > 4.8 s off; no single shift fixes it | `analysis/sync_baseline.py` vs 1,202 hand-timed events |
+| Event sync: method | ELASTIC, copied (`sync/`) | Built and benchmarked on this dataset; uses trajectories, not the logged location | 96.1% of starts / 93.4% of receptions within 0.08 s on raw DFL events |
+| Event sync: frame rate | Only at 25 fps | Its windows are counted in frames | — |
 
 ### What J03WPY says
 
@@ -479,13 +577,16 @@ own goal.
 - **Space:** a team controls ~7 points more of the pitch in possession,
   10–13 points within each ball third. Düsseldorf (home) controlled 5–9
   points more than Nürnberg in every phase and third.
+- **Events:** DFL's logged times are good for ordering but not for timing.
+  After sync, 98% of passes have their kick frame and 96% their receive frame.
 
 ### Open questions (not done yet)
 
-- **Events ↔ tracking sync:** event clocks are ~1 s off the tracking clock
-  (`analysis/clock_scan.py`). Syncing them unlocks pass-level metrics: pressure
-  on the passer, and pass-success probability from pitch control +
-  recalibration.
+- **Pass-level metrics,** now that events are synced: pressure on the passer
+  at the kick frame, and pass-success probability from pitch control at the
+  receiver + the 1.275 recalibration (to validate against `success`).
+- **Event sync on the other matches:** ELASTIC's ground truth also covers
+  J03WMX and J03WN1, so the accuracy check can be repeated there.
 - **Other matches:** everything above is one match. Running the other six
   (e.g. J03WMX, Köln vs Bayern) would show which findings generalise.
 - **Per-player speed in space control:** use each player's `top_speed_kmh`

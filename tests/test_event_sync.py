@@ -74,3 +74,31 @@ def test_two_passes_land_on_their_kick_and_reception_frames():
     assert synced.loc[0, "receive_frame_id"] == pytest.approx(F0 + 100, abs=2)
     assert synced.loc[0, "receiver_id"] == "home_2"
     assert np.isnan(synced.loc[1, "receive_frame_id"])
+
+
+def test_event_clock_moves_a_late_logged_event_back_to_its_half(tmp_path):
+    """DFL appends corrections at the end of the file, so kloppy files a
+    first-half recovery (13:05) under the second half with time_s = -3300 s.
+    Its EventTime puts it between the first KickOff (13:00) and FinalWhistle
+    (13:10): period 1, 300 s after kick-off."""
+    from football_tracking import transform
+
+    xml = tmp_path / "events.xml"
+    xml.write_text("""<?xml version="1.0" encoding="utf-8"?>
+<PutDataRequest>
+  <Event EventId="1" EventTime="2022-10-15T13:00:00.000+02:00"><KickOff GameSection="firstHalf"/></Event>
+  <Event EventId="2" EventTime="2022-10-15T13:10:00.000+02:00"><FinalWhistle GameSection="firstHalf"/></Event>
+  <Event EventId="3" EventTime="2022-10-15T14:00:00.000+02:00"><KickOff GameSection="secondHalf"/></Event>
+  <Event EventId="4" EventTime="2022-10-15T14:50:00.000+02:00"><FinalWhistle GameSection="secondHalf"/></Event>
+  <Event EventId="5" EventTime="2022-10-15T13:05:00.000+02:00"><BallClaiming Type="BallClaimed"/></Event>
+</PutDataRequest>""")
+    events = pd.DataFrame({"event_id": ["1", "2", "3", "4", "5", "kloppy-ball-out"],
+                           "period_id": [1, 1, 2, 2, 2, 2],
+                           "time_s": [0.0, 600.0, 0.0, 3000.0, -3300.0, 10.0]})
+    out = transform.add_event_clock(events, xml).set_index("event_id")
+    assert out.loc["5", "period_id"] == 1
+    assert out.loc["5", "time_s"] == pytest.approx(300.0)
+    assert out.loc["5", "utc_timestamp"] == pd.Timestamp("2022-10-15 11:05:00")
+    assert out.loc["4", "time_s"] == 3000.0                  # already right: untouched
+    assert out.loc["kloppy-ball-out", "time_s"] == 10.0      # no DFL time: kloppy's values kept
+    assert pd.isna(out.loc["kloppy-ball-out", "utc_timestamp"])
