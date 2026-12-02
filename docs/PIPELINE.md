@@ -31,9 +31,16 @@ section maps to one file in `src/football_tracking/`.
                                              passes.parquet
                                              pass_summary.csv, pass_summary_players.csv
                                              frame_p*.png
+        │   (every match run)
+        ▼
+ ┌──────────────────┐  data/outputs/comparison/matches.csv
+ │    compare.py    │                         team_match.csv
+ │  (across matches)│                         team_match_phase.csv
+ └──────────────────┘                         player_match.csv
 ```
 
-`pipeline.py` only calls the stages in order. `config.py` holds paths and
+`pipeline.py` only calls the stages in order, for one match. `compare.py`
+runs after it, over every match already run. `config.py` holds paths and
 constants. `plots.py` draws a frame on a pitch. `physics/` is the pitch
 control engine (JAX) that `space_control.py` uses.
 
@@ -119,6 +126,14 @@ catch it. To stay identical, the stream reader copies kloppy's rules exactly,
 including some quirks: frames are sampled by index over all frame ids in a
 period, `time_s` uses the period start in whole seconds, and a missing
 possession code counts as *away*.
+
+### Match information: `match_info`
+The match information XML also has a header: competition, season, matchday,
+kick-off, both teams, the official score (`Result="0:1"`) and the line-up
+each team announced (`LineUp="4-2-3-1"`). `parse.match_info` reads only that
+element into a flat dict, for `compare.py`. The official score counts own
+goals, which a goal count from events can miss. On the 7 matches the two
+agree.
 
 ### Decision 1: coordinate system → `secondspectrum`
 - **Metres**, so speed and distance are physical (m/s, km).
@@ -651,6 +666,46 @@ Tests (`tests/test_passes.py`) check five things:
 - the calibration: a dead heat (0.5) maps to `sigmoid(b)`, the curve is
   monotonic and NaN stays NaN.
 
+### Across matches: `compare.py`
+
+The pipeline works one match at a time. A dashboard needs every match side
+by side, with the context a reader expects (opponent, score). `compare.py`
+gathers what the pipeline already wrote into one table per grain:
+
+```
+uv run python -m football_tracking.compare        # every match in data/outputs/
+```
+
+| Table | Grain | Columns |
+|---|---|---|
+| `matches.csv` | match | competition, season, matchday, kick-off (UTC), teams, official score, announced formations |
+| `team_match.csv` | match × team | opponent, goals for/against, result (W/D/L), points, `possession_pct`, `players_used`, team `distance_km`, `hsr_m`, `sprint_m`, `top_speed_kmh`, passes: `n_passes`, `completion_pct`, `expected_pct`, `above_expected_pp`, `under_pressure_pct` |
+| `team_match_phase.csv` | match × team × phase | `width`, `length`, `line_height`, `centroid_x`, `control_<zone>_pct` for whole pitch, defensive, middle, attacking third |
+| `player_match.csv` | match × player | everything in `physical_summary.csv` plus the pass columns |
+
+Decisions:
+- **Gather, don't recompute.** Every number is the one the per-match run
+  wrote, so the comparison can't disagree with it. The only new numbers:
+  - `possession_pct`: share of live-ball frames in the team's
+    `possession_phase`, the same signal that splits shape and control into
+    in/out of possession;
+  - per-player pass numbers with no minimum. The per-match CSV keeps
+    players with ≥ 20 passes; here `n_passes` is a column, so the reader
+    sets the cut-off. Players without a labelled pass get `n_passes = 0`
+    and empty pass columns.
+- **Team physical totals include substitutes.** They answer "how much did
+  the team run", so a team that used five substitutes isn't penalised.
+  `players_used` is there to read them against.
+- **Zones as columns in `team_match_phase.csv`.** The four zones are a fixed
+  set, like the four shape measures, so one row per team × phase carries
+  both. The long per-match `space_control_summary.csv` is unchanged.
+- **Teams are identified by `team_id`** (DFL's club id), not by home/away:
+  Düsseldorf is home in five matches and its id is the same in all.
+
+Tests (`tests/test_compare.py`) check the header parse, each side's result
+and points, possession over live frames only, team totals, pass completion
+excluding OUT passes, the zone columns and players without passes.
+
 ---
 
 ## Moving to GCP (later, nothing to do yet)
@@ -693,6 +748,11 @@ Numbers are from J03WPY.
 | `passes.parquet` | synced pass | `nearest_opponent_m`, `under_pressure` | Pressure on the passer at the kick frame (opponent within 3 m) |
 | | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = that, calibrated as a pass probability (Platt, fitted on 7 matches) |
 | `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
+| `comparison/team_match.csv` | match × team | `possession_pct` | % of live-ball time in the team's possession phase |
+| | | `distance_km`, `hsr_m`, `sprint_m` | Team totals, substitutes included (`players_used` beside them) |
+| | | `result`, `points`, `goals_for` | From the official score in the match information |
+| `comparison/team_match_phase.csv` | match × team × phase | shape columns, `control_<zone>_pct` | The per-match shape and space-control summaries, one row per team × phase |
+| `comparison/player_match.csv` | match × player | physical + pass columns | As per match, but passes for every player (`n_passes` to filter) |
 | `events.parquet` | event | `synced_frame_id` | The tracking frame of the actual touch (ELASTIC). Join to `frames`/`positions` on it, never on the logged `time_s` |
 | | | `receive_frame_id` | For passes and other kicks: the frame the next player received the ball |
 | | | `sync_score` | ELASTIC's alignment score in [0, 1]; below 0.5 the event is left unsynced |
@@ -730,6 +790,9 @@ own goal.
 | Passes: target | Ball position at the receive frame | Where the ball really went (the original used logged/next-event locations) | Part of the AUC gain (0.854 → 0.909 with the target alone) |
 | Passes: probability | Platt scaling, `sigmoid(2.346·logit(p) + 0.952)` | Raw control is too flat as a probability; the original 1.275 shift was fitted on unsynced passes | Leave-one-match-out on 7 matches: log loss 0.277 vs 0.327 for 1.275, better in 7 of 7 |
 | Passes: no ball flight time | Not in the model | Tested: better log loss, but no better ranking, worse Brier, long passes more over-rated | `analysis/pass_flight_time.py`: soft form 0.268 vs 0.277 log loss, AUC 0.931 vs 0.931, Brier 0.086 vs 0.085 |
+| Comparison: source | Gather per-match outputs, recompute nothing but possession share | The comparison can't disagree with the per-match numbers | — |
+| Comparison: score | Official `Result` from the match information | Counts own goals; event goals could miss them | Equal to the goal events in all 7 matches |
+| Comparison: team totals | Sum over every player who played | "How much did the team run"; `players_used` alongside | — |
 | Passes: pressure | Opponent within 3 m at the kick | One stride: a convention, kept in `config.PRESSURE_RADIUS_M` | — |
 
 ### What J03WPY says
@@ -750,15 +813,27 @@ own goal.
   often under pressure (44% vs 32%). Its lower completion matches its harder
   situations (+1.0 pp vs expected; Düsseldorf +1.7).
 
+### What the 7 matches say (`data/outputs/comparison/`)
+
+Seven matches is a small sample: these are descriptions, not findings.
+
+- **Passes against expectation:** every team is within ±3 points
+  (−2.9 to +3.0). The calibration was fitted on these passes, so a spread
+  near zero is expected; the team ranking within it is what to watch.
+- **Possession did not win:** losers averaged more possession than winners
+  (53% vs 47%). Düsseldorf's two defeats (Nürnberg 0–1, Kaiserslautern 1–2)
+  were its most dominant matches on paper: 62–63% possession, its highest
+  defensive line (36.9–38.5 m from its goal vs 29.8–34.5 m in the three wins)
+  and its largest share of the pitch (57–59% in possession).
+- **Physical:** teams ran 91–118 km; top speeds up to 35.6 km/h (Sané).
+
 ### Open questions (not done yet)
 
 - **Aerial passes in the pass model:** balls above 2 m in flight are
   completed 2–9 points less often than predicted, ground passes 1.5–3
   points more often. Flight time does not fix it (tested, not adopted). An
   aerial flag (peak `ball_z`) in the calibration is the candidate.
-- **Findings on the other matches:** all 7 matches now run through the
-  pipeline (outputs in `data/outputs/<match>/`), but the findings above
-  are described for J03WPY only. A cross-match comparison is the natural
-  input for the dashboard.
+- **The dashboard:** `data/outputs/comparison/` holds the tables it would
+  read. Which views and where it runs are still open.
 - **Per-player speed in space control:** use each player's `top_speed_kmh`
   as `v_max` and see how much the shares move.

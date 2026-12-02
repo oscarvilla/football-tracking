@@ -11,6 +11,9 @@ What comes out (the contract every reader must meet)
                   <player_id>_x, <player_id>_y, <player_id>_s (provider speed)
                 already in metres, centre origin, home attacking +x
       events    kloppy EventDataset (same coordinates and orientation)
+    match_info(meta_path)
+                a flat dict from the match information header: competition,
+                matchday, kick-off, teams, official score, formations
 
 Two readers for DFL/Sportec tracking, same output
     reader="stream" (default)
@@ -142,6 +145,31 @@ def load_match(
         ).transform(to_orientation=ORIENTATION)
 
     return ParsedMatch(match_id=match_id, meta=meta, tracking=tracking, events=events)
+
+
+def match_info(meta_path: Path) -> dict:
+    """The header of a DFL match information file: who, when and the score.
+
+    One flat dict: match_id, competition, season, matchday, kickoff_utc,
+    home/away team_id, team_name, goals (the official Result, which counts own
+    goals too) and formation (the line-up DFL announced, e.g. "4-1-3-2").
+    Only the small header is read, not the tracking.
+    """
+    root = etree.parse(str(meta_path)).getroot()
+    g = root.find(".//General").attrib
+    home_goals, away_goals = (int(n) for n in g["Result"].split(":"))
+    formation = {t.get("Role"): t.get("LineUp") for t in root.iterfind(".//Teams/Team")}
+    return {
+        "match_id": g["MatchId"].removeprefix("DFL-MAT-"),
+        "competition": g["CompetitionName"],
+        "season": g["Season"],
+        "matchday": int(g["MatchDay"]),
+        "kickoff_utc": pd.Timestamp(g["KickoffTime"]).tz_convert(None),
+        "home_team_id": g["HomeTeamId"], "home_team_name": g["HomeTeamName"],
+        "away_team_id": g["GuestTeamId"], "away_team_name": g["GuestTeamName"],
+        "home_goals": home_goals, "away_goals": away_goals,
+        "home_formation": formation.get("home"), "away_formation": formation.get("guest"),
+    }
 
 
 def _dfl_positions(meta_path: Path, teams: list[Team]) -> tuple[dict, dict]:

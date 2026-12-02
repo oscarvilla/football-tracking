@@ -30,3 +30,4 @@
 - Tests: `uv run pytest -v`
 - One match (25 fps, ~2 min, ~2 GB): `uv run python -m football_tracking.pipeline --match J03WPY`
   (add `--sample-rate 0.2` for 5 fps when memory is tight)
+- Across matches (after the pipeline has run them): `uv run python -m football_tracking.compare`
