@@ -45,7 +45,7 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
   a secant over the window), not the frame rate. At equal spans the two rates agree
   to within 0.1%.
 - **Smoothing bug:** `round(0.3 / 0.2)` = `round(1.4999…)` = 1 frame, so the
-  5 fps pipeline did not smooth at all.
+  5 fps pipeline did not smooth at all. Fixed in `transform.smoothing_window`.
 - **Top speed is a definition issue:** p99.9 is the speed held for 5.9 s of the
   match, not the peak. DFL's own speed gives the same values.
 - **Possession flag:** 6 switches per live minute, median spell 3.8 s. Spells

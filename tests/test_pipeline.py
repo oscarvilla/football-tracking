@@ -73,6 +73,31 @@ def test_kinematics_recovers_constant_speed():
     assert out["speed"].median() == pytest.approx(5.0, abs=0.05)
 
 
+@pytest.mark.parametrize(
+    "dt, frames",
+    [
+        (0.2, 2),                   # 5 fps: 0.3 / 0.2 is 1.4999... in floats; used to give 1 (= no smoothing)
+        (0.04, 8),                  # 25 fps: exactly 7.5 -> half rounds up
+        (0.04000000000000092, 8),   # 25 fps with float noise in the median dt: must not flip to 7
+        (0.03999999999999915, 8),
+        (0.1, 3),                   # 10 fps
+    ],
+)
+def test_smoothing_window_is_stable_across_frame_rates(dt, frames):
+    assert transform.smoothing_window(0.3, dt) == frames
+
+
+def test_smoothing_is_applied_at_5fps():
+    """At 5 fps, smoothing_s=0.3 must actually smooth (it used to be a no-op)."""
+    run = _synthetic_run(speed_ms=5.0, seconds=20, fps=5)
+    run["x"] += np.where(np.arange(len(run)) % 2 == 0, 0.05, -0.05)  # +-5 cm jitter
+    # interior only: the first frame of a series sees a half-empty window (min_periods=1)
+    raw = transform.add_kinematics(run, smoothing_s=0)["speed"].iloc[5:-5]
+    smooth = transform.add_kinematics(run, smoothing_s=0.3)["speed"].iloc[5:-5]
+    assert smooth.std() < raw.std() / 5
+    assert smooth.median() == pytest.approx(5.0, abs=0.05)
+
+
 def test_kinematics_does_not_invent_sprint_across_gap():
     """A player missing for 10 s then reappearing 30 m away is NOT a 30 m sprint."""
     run = _synthetic_run(speed_ms=2.0, seconds=4)

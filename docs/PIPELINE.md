@@ -92,11 +92,19 @@ Other options kloppy offers: `BALL_OWNING_TEAM` (whoever has the ball attacks
 +x; good for possession models) and `ACTION_EXECUTING_TEAM` (for events).
 
 ### sample_rate
-25 fps × ~95 min ≈ 140,000 frames × 23 objects ≈ 3.2 M positions. Parsing
-everything takes minutes and several GB of RAM. Use `--sample-rate 0.2`
-(5 fps) while exploring. Use all frames for final physical numbers:
-distances are slightly under-counted at low fps because curves become
-straight lines between samples.
+25 fps × ~95 min ≈ 140,000 frames × 23 objects ≈ 3.2 M positions.
+`--sample-rate 0.2` (5 fps) keeps 1 frame in 5 **after** parsing, so it
+makes transform and metrics faster but does **not** reduce parse memory.
+kloppy's sportec reader loads every frame into Python objects first. On a
+laptop with ~3 GB free, even the 5 fps parse can run out of memory (> 2.5 GB
+measured), and a full 25 fps parse froze the machine.
+
+**Measured on J03WPY (Exercise 4, `analysis/compare_fps.py`):** 5 → 25 fps
+changes outfield distance by −0.1%, HSR by −0.7%, sprint by −1.5% and top
+speed by −0.2%. DFL's own 25 fps speed column agrees with both. Curves *do*
+become straight lines between samples, but a runner barely curves in 0.2 s.
+What really sets the numbers is the smoothing span in seconds (see
+`add_kinematics`). So 5 fps is fine for physical metrics too.
 
 ---
 
@@ -124,7 +132,15 @@ becomes rows rather than columns. After that, "anything per player" is a
 ### Velocity and speed: `add_kinematics`
 1. **Smooth** x, y with a 0.3 s centred rolling mean. A 5 cm wobble over
    0.04 s already looks like 1.25 m/s, and differentiating amplifies noise.
+   `smoothing_window` turns seconds into whole frames: 8 frames at 25 fps
+   (0.32 s), 2 at 5 fps (0.40 s). It rounds halves **up** on purpose:
+   `round(0.3 / 0.2)` is `round(1.4999…)` = 1 frame, so before this fix the
+   5 fps runs were not smoothed at all
+   (`test_smoothing_window_is_stable_across_frame_rates`).
 2. **Differentiate:** `vx = Δx / Δt`, `vy = Δy / Δt`, `speed = √(vx² + vy²)`.
+   Together, steps 1 and 2 are just a **secant**: the difference of two
+   w-frame rolling means telescopes to `(x[i+w] − x[i]) / (w·dt)`. So the
+   result depends on the time span `w·dt`, not on the frame rate.
 3. **Break at gaps:** if Δt > 2.5× the normal step (substitution, missing data),
    velocity is set to NaN. Otherwise a gap would turn into a fake sprint.
    `test_kinematics_does_not_invent_sprint_across_gap` proves this.

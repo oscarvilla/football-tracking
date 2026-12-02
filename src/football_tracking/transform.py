@@ -22,6 +22,8 @@ Kinematics
     check ours against.
 """
 
+import math
+
 import numpy as np
 import pandas as pd
 from kloppy.domain import TrackingDataset
@@ -105,14 +107,37 @@ def build_frames_and_positions(
     return frames, positions
 
 
+def smoothing_window(smoothing_s: float, dt: float) -> int:
+    """How many frames make ``smoothing_s`` seconds at a frame step of ``dt``.
+
+    Nearest whole frame, with exact halves rounded UP, at any frame rate:
+        0.3 s at 25 fps (dt 0.04) -> 7.5 -> 8 frames = 0.32 s
+        0.3 s at  5 fps (dt 0.2)  -> 1.5 -> 2 frames = 0.40 s
+
+    Why not just ``round(smoothing_s / dt)``? Two traps, both hit in practice:
+      - floating point: 0.3 / 0.2 == 1.4999999999999998, so it rounds to 1;
+      - Python's round() sends exact halves to the nearest EVEN number
+        (round(2.5) == 2), so the answer flips with tiny noise in dt.
+    With 1 frame there is no smoothing at all, which is what the 5 fps
+    pipeline silently did before this function existed. The tiny epsilon
+    absorbs float error; floor(x + 0.5) rounds halves up.
+    """
+    return max(1, math.floor(smoothing_s / dt + 0.5 + 1e-9))
+
+
 def add_kinematics(positions: pd.DataFrame, smoothing_s: float = 0.3) -> pd.DataFrame:
     """Add vx, vy (m/s), speed (m/s) and dt (s) to the long positions table.
 
     Steps, per player and per half:
-      1. Smooth x and y with a centred rolling mean over ``smoothing_s``.
+      1. Smooth x and y with a centred rolling mean over ``smoothing_s``
+         (converted to whole frames by ``smoothing_window``).
          Raw positions jitter by a few centimetres; differentiating noise
          multiplies it (a 5 cm jump in 0.04 s already reads as 1.25 m/s).
       2. Velocity = change in smoothed position / change in time.
+         Steps 1 + 2 together are simply a secant: the difference of two
+         rolling means of w frames telescopes to (x[i+w] - x[i]) / (w * dt).
+         So what sets the result is the time span w * dt, not the frame rate:
+         5 fps and 25 fps give the same metrics for the same span.
       3. Break the series wherever time jumps (substitution, data gap), so we
          don't invent a 40 m "sprint" across a gap.
       4. Remove physically impossible speeds (tracking glitches).
@@ -122,7 +147,7 @@ def add_kinematics(positions: pd.DataFrame, smoothing_s: float = 0.3) -> pd.Data
 
     dt = group["time_s"].diff()
     typical_dt = dt.median()
-    window = max(1, int(round(smoothing_s / typical_dt)))
+    window = smoothing_window(smoothing_s, typical_dt)
 
     for axis in ("x", "y"):
         df[f"{axis}_smooth"] = group[axis].transform(
