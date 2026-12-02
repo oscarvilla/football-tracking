@@ -1,4 +1,4 @@
-"""Check the stream reader against kloppy output already on disk (processed parquet from a kloppy run at 5 fps).
+"""Check the stream reader against kloppy output already on disk (a copy of the kloppy reader's 5 fps output, kept in data/interim/J03WPY/kloppy_5fps/).
 
 usage: uv run python analysis/check_stream_vs_kloppy.py   (J03WPY, sample_rate 0.2)
 """
@@ -13,8 +13,8 @@ t0 = time.perf_counter()
 p = load_match("J03WPY", meta, trk, None, sample_rate=0.2, reader="stream")
 print(f"stream parse 5 fps: {time.perf_counter()-t0:.0f}s, peak {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024:.0f} MB, {len(p.tracking):,} frames")
 f, pos = transform.build_frames_and_positions(p.tracking, p.meta, "J03WPY")
-kf = pd.read_parquet("data/processed/J03WPY/frames.parquet")
-kp = pd.read_parquet("data/processed/J03WPY/positions.parquet")
+kf = pd.read_parquet("data/interim/J03WPY/kloppy_5fps/frames.parquet")
+kp = pd.read_parquet("data/interim/J03WPY/kloppy_5fps/positions.parquet")
 print("frames rows", len(f), len(kf), "| positions rows", len(pos), len(kp))
 cols = ["period_id", "frame_id", "time_s", "ball_alive", "possession", "ball_x", "ball_y", "ball_z"]
 m = f[cols].merge(kf[cols], on=["period_id", "frame_id"], suffixes=("", "_k"))
