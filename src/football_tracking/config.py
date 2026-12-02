@@ -55,3 +55,9 @@ TOP_SPEED_WINDOW_S = 1.0
 # blips under 1 s are 11% of switches. During them the flag agrees with the
 # team of the nearest player only 47% of the time, i.e. contested duels.
 POSSESSION_MIN_SPELL_S = 1.0
+
+# Space control (space_control.py): one pitch-control surface per this many
+# seconds of live play. Control changes slowly: on J03WPY, 1 s and 0.2 s give
+# averages within 0.3 percentage points, and 1 s takes ~11 s instead of ~52 s
+# (analysis/space_control_check.py).
+PITCH_CONTROL_EVERY_S = 1.0
