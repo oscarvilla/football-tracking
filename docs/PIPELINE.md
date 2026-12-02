@@ -13,7 +13,7 @@ section maps to one file in `src/football_tracking/`.
  │ 1. ingest.py │
  └──────┬───────┘
         ▼
- ┌──────────────┐   kloppy objects in memory
+ ┌──────────────┐   in memory: match meta + one wide tracking table + kloppy events
  │ 2. parse.py  │   decisions: metres, centre origin, home attacks +x
  └──────┬───────┘
         ▼
@@ -51,25 +51,55 @@ constants. `plots.py` draws a frame on a pitch.
 
 **Open one file and look at it.** Run `head -c 3000` on the tracking XML.
 You'll see `<FrameSet>` blocks: **one per object per half**, with a `<Frame>`
-per 0.04 s. So the XML is organised *by player*, not by moment in time. That's
-why parsing it ourselves would be painful, and why we use kloppy.
+per 0.04 s. So the XML is organised *by player*, not by moment in time:
+every reader has to "unstack" it into one row per moment. How it does that
+decides whether a match fits in memory (see Stage 2).
 
 ---
 
 ## Stage 2 — Parse (`parse.py`)
 
-**What it does:** `sportec.load_tracking(...)` reads the XML into kloppy's
-common model:
+**What it does:** turns the provider files into one `ParsedMatch`, the
+**contract** between parse and transform:
 
 ```
-TrackingDataset
- ├─ metadata: teams → players, periods, frame_rate, pitch_dimensions, orientation
- └─ frames: [Frame(period, timestamp, ball_coordinates, ball_state,
-                   ball_owning_team, players_data{player → (x, y, speed)})]
+ParsedMatch
+ ├─ meta:     MatchMeta(teams → players, frame_rate, pitch_length, pitch_width)
+ ├─ tracking: ONE wide DataFrame, one row per frame:
+ │              period_id, frame_id, time_s, ball_alive, ball_owning_team_id,
+ │              ball_x/y/z, <player_id>_x / _y / _s
+ │            already in metres, centre origin, home attacking +x
+ └─ events:   kloppy EventDataset (same coordinates and orientation)
 ```
 
-The same model comes out for SkillCorner, PFF, Metrica… **This is the main
-reason to use kloppy:** everything after this stage works with any provider.
+Whatever reader fills it, transform runs the same code.
+
+### Two readers, one output (`--reader`)
+| Reader | How | J03WPY, 5 fps | J03WPY, 25 fps |
+|---|---|---|---|
+| `stream` (default) | lxml reads the XML element by element and keeps only numbers in compact arrays. kloppy still reads the match information and the events | parse 21 s / 0.33 GB; pipeline 26 s / 0.56 GB | pipeline **32 s / 1.5 GB** |
+| `kloppy` (reference) | `sportec.load_tracking` | > 2.5 GB (out of memory on a laptop with ~3 GB free) | ~3.5 GB+ (froze the laptop) |
+
+**Why kloppy is so heavy here:** its sportec reader first builds a nested
+Python dict `{period: {frame: {object: {attribute: "string"}}}}` for **every**
+frame of every object (≈ 0.7 KB each × 3.4 M), and only *then* applies
+`sample_rate`. Then it creates a Python `Frame` object per frame. Python
+objects cost ~10–50× the raw numbers.
+
+**Why we still use kloppy:** the same model comes out for SkillCorner, PFF,
+Metrica… It reads our match information and events, and it is the
+**reference** the streaming reader is checked against:
+- `test_stream_reader_matches_kloppy`: identical `frames` and `positions`
+  on the fixture, at 25 and 5 fps.
+- `analysis/check_stream_vs_kloppy.py`: on J03WPY at 5 fps, identical rows,
+  times, possession and ball state; coordinates equal to 1.8e-14 m.
+
+The price: we own ~100 lines of DFL-specific reading code, so a change in
+DFL's format would not be fixed for us by a kloppy update. The tests would
+catch it. To stay identical, the stream reader copies kloppy's rules exactly,
+including some quirks: frames are sampled by index over all frame ids in a
+period, `time_s` uses the period start in whole seconds, and a missing
+possession code counts as *away*.
 
 ### Decision 1: coordinate system → `secondspectrum`
 - **Metres**, so speed and distance are physical (m/s, km).
@@ -89,23 +119,30 @@ half the time at one end, half at the other. After the transform:
 Check it: open `data/outputs/<match>/frame_p1_*.png` and `frame_p2_*.png`.
 The blue team should look the same way round in both.
 
+How the readers decide (kloppy's rule, copied by `_to_static_home_away`): in
+the first frame of period 1, if home's players stand on average left of
+away's, home attacks +x in periods 1 and 3, else in 2 and 4. In the other
+periods every coordinate is rotated 180° (x → −x, y → −y). DFL's raw
+coordinates are otherwise used as they are: they already are metres from
+the centre spot.
+
 Other options kloppy offers: `BALL_OWNING_TEAM` (whoever has the ball attacks
 +x; good for possession models) and `ACTION_EXECUTING_TEAM` (for events).
 
 ### sample_rate
-25 fps × ~95 min ≈ 140,000 frames × 23 objects ≈ 3.2 M positions.
-`--sample-rate 0.2` (5 fps) keeps 1 frame in 5 **after** parsing, so it
-makes transform and metrics faster but does **not** reduce parse memory.
-kloppy's sportec reader loads every frame into Python objects first. On a
-laptop with ~3 GB free, even the 5 fps parse can run out of memory (> 2.5 GB
-measured), and a full 25 fps parse froze the machine.
+25 fps × ~95 min ≈ 140,000 frames × 23 objects ≈ 3.2 M positions. With the
+stream reader the full match takes 32 s and 1.5 GB, so **all frames is the
+default**. `--sample-rate 0.2` (5 fps) still works (26 s, 0.56 GB) when
+memory is tight. Parsing takes ~21 s either way: that's the time to scan
+370 MB of XML.
 
 **Measured on J03WPY (Exercise 4, `analysis/compare_fps.py`):** 5 → 25 fps
 changes outfield distance by −0.1%, HSR by −0.7%, sprint by −1.5% and top
 speed by −0.2%. DFL's own 25 fps speed column agrees with both. Curves *do*
 become straight lines between samples, but a runner barely curves in 0.2 s.
 What really sets the numbers is the smoothing span in seconds (see
-`add_kinematics`). So 5 fps is fine for physical metrics too.
+`add_kinematics`). So 5 fps is fine for physical metrics too. 25 fps matters
+more for what comes next: pitch control needs velocities at the native rate.
 
 ---
 
@@ -125,7 +162,7 @@ What really sets the numbers is the smoothing span in seconds (see
 one sentence what one row is, the table is wrong.
 
 ### Wide → long
-`to_df()` gives one row per frame and a column per player
+Parse hands over one row per frame and a column per player
 (`DFL-OBJ-002G3I_x`, …). We loop over players and stack them, so each player
 becomes rows rather than columns. After that, "anything per player" is a
 `groupby("player_id")`, and the schema is fixed. BigQuery needs that later.
@@ -279,7 +316,8 @@ project's `.venv` as kernel), reading from `data/processed/J03WPY/`.
 1. **Grain check.** Load `positions.parquet`. How many rows per frame? Why not
    always 22?
 2. **Orientation.** Average `x` per player. Do home defenders come out negative
-   and away defenders positive? Now re-run parse with `Orientation.HOME_AWAY`
+   and away defenders positive? Now skip the rotation (in a notebook, call
+   `parse._stream_sportec_tracking` and stop before `_to_static_home_away`)
    and repeat. What happens to the centre backs?
 3. **Smoothing.** Re-run `add_kinematics` with `smoothing_s=0` and `=1.0`.
    How do top speed and total distance change? Which would you trust?

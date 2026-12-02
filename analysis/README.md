@@ -24,6 +24,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `shape_by_spell.py` | Is flat line height caused by flag noise? | interim parquet + `players.parquet` |
 | `clock_scan.py` | Offset between event `time_s` and tracking `time_s` | interim parquet + `events.parquet` + `frames.parquet` |
 | `rerun_from_processed.py` | Re-run the transform tail + metrics on existing processed parquet (while parse doesn't fit in memory) and compare with the `*_5fps.csv` backups | `data/processed/<match>` |
+| `check_stream_vs_kloppy.py` | Does the streaming reader reproduce kloppy on a real match? | J03WPY XML + `data/interim/J03WPY/kloppy_5fps/` |
 | `timeit.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed) | any command |
 
 Example:
@@ -40,7 +41,9 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
 
 - **Memory, not frame rate, is the limit.** kloppy's sportec reader loads every
   frame before applying `sample_rate`, so even a 5 fps parse needed > 2.5 GB.
-  Streaming the XML at 25 fps took 30 s and 0.75 GB.
+  Streaming the XML at 25 fps took 30 s and 0.75 GB. This became the
+  pipeline's default reader (`parse.py`, `--reader stream`): full 25 fps
+  pipeline in 32 s / 1.5 GB.
 - **5 vs 25 fps:** outfield distance −0.1%, HSR −0.7%, sprint −1.5%, top
   speed −0.2%. What matters is the derivative's time span (rolling mean + diff =
   a secant over the window), not the frame rate. At equal spans the two rates agree

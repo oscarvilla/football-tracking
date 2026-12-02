@@ -23,8 +23,9 @@ uv sync
 # 3. Check everything works (offline, ~1 s)
 uv run pytest -v
 
-# 4. Run one match: the first run downloads a few hundred MB of XML
-uv run python -m football_tracking.pipeline --match J03WPY --sample-rate 0.2
+# 4. Run one match at 25 fps (~30 s, ~1.5 GB RAM): the first run downloads a few hundred MB of XML
+uv run python -m football_tracking.pipeline --match J03WPY
+#    tight on memory? --sample-rate 0.2 (5 fps, ~0.6 GB)
 ```
 
 Outputs:
@@ -42,7 +43,7 @@ data/outputs/J03WPY/               physical_summary.csv, team_shape_summary.csv,
 src/football_tracking/
   config.py      paths, match list, thresholds
   ingest.py      Stage 1: download raw files
-  parse.py       Stage 2: XML -> kloppy model (metres, home attacks +x)
+  parse.py       Stage 2: XML -> match meta + wide tracking table (metres, home attacks +x)
   transform.py   Stage 3: tidy tables + velocity/speed
   metrics.py     Stage 4: physical summary, team shape
   plots.py       draw a frame on a pitch

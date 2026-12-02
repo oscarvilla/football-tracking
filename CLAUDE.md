@@ -27,4 +27,5 @@
 
 ## Commands
 - Tests: `uv run pytest -v`
-- One match: `uv run python -m football_tracking.pipeline --match J03WPY --sample-rate 0.2`
+- One match (25 fps, ~30 s, ~1.5 GB): `uv run python -m football_tracking.pipeline --match J03WPY`
+  (add `--sample-rate 0.2` for 5 fps when memory is tight)
