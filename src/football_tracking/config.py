@@ -78,3 +78,18 @@ PRESSURE_RADIUS_M = 3.0
 # there first matters less, and the pass is harder.
 AERIAL_HEIGHT_M = 2.0
 PASS_CALIBRATION = {"ground": (2.728, 1.246), "aerial": (1.572, 0.433)}
+
+# Pass probability AT THE KICK (passes.first_touch_at_kick and
+# pass_probability_at_kick, step 3 of the trajectory model): from the launch
+# and the players when the ball is struck, the chance q that a teammate
+# controls it first if anyone does, then p_success_kick =
+# sigmoid(slope * logit(q) + shift), one curve for balls whose predicted path
+# peaks above AERIAL_HEIGHT_M (lofted) and one for the rest.
+# FIRST_TOUCH_RATE: how fast a player at the ball controls it (1/s). The data
+# prefer 9 to Spearman's 4.3 (physics/first_touch.py's default): held-out
+# log loss -1.9%, ROC-AUC 0.906 vs 0.898, 6 of 7 matches; flat between 9 and
+# 13. The lofted curve: -5.3%, AUC 0.915 vs 0.906, 7 of 7. Fitted on 5,781
+# synced passes of all 7 matches, leave-one-match-out
+# (analysis/pass_model_kick.py).
+FIRST_TOUCH_RATE = 9.0
+PASS_KICK_CALIBRATION = {"ground": (1.182, 1.272), "aerial": (0.685, 0.160)}

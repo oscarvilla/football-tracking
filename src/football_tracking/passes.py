@@ -56,11 +56,26 @@ the launch) and who would control it first along the way
     p_teammate_first, p_opponent_first, p_nobody
                    chance that a teammate, an opponent or nobody (out of
                    play, never reached within 5 s) controls it first; they
-                   add up to 1. Raw, not yet calibrated.
+                   add up to 1. Control rate 9 /s (config.FIRST_TOUCH_RATE).
     likely_receiver_id, p_likely_receiver
                    the teammate with the highest chance: for a failed pass,
                    whom it was probably meant for (DFL records only who got
-                   the ball). Right on 91.5% of completed passes.
+                   the ball). Right on 92.4% of completed passes.
+    predicted_peak_z_m
+                   the highest point of the predicted path: lofted above 2 m,
+                   known at the kick (agrees with the measured height on
+                   97.6% of passes).
+    p_success_kick the pass probability judged at the kick
+                   (``pass_probability_at_kick``): q = p_teammate_first /
+                   (p_teammate_first + p_opponent_first), the chance a
+                   teammate gets it if anyone does, calibrated with one curve
+                   per predicted height:
+                     ground  sigmoid(1.182 * logit(q) + 1.272)
+                     lofted  sigmoid(0.685 * logit(q) + 0.160)
+                   ROC-AUC 0.915 against 0.937 for p_success on the same
+                   passes; fitted and validated leave-one-match-out
+                   (analysis/pass_model_kick.py). NaN for the ~0.2% of
+                   passes nobody can reach on the predicted path.
 
 Unlike p_success it does not look at where the ball ended, so a failed pass
 is not judged at the spot where it was cut out.
@@ -83,9 +98,15 @@ import jax
 import numpy as np
 import pandas as pd
 
-from football_tracking.config import AERIAL_HEIGHT_M, PASS_CALIBRATION, PRESSURE_RADIUS_M
+from football_tracking.config import (
+    AERIAL_HEIGHT_M,
+    FIRST_TOUCH_RATE,
+    PASS_CALIBRATION,
+    PASS_KICK_CALIBRATION,
+    PRESSURE_RADIUS_M,
+)
 from football_tracking.physics.ball import STEP_S, ball_paths
-from football_tracking.physics.first_touch import RATE, REACH_M, SIGMA_ARRIVAL_S, first_touches
+from football_tracking.physics.first_touch import REACH_M, SIGMA_ARRIVAL_S, first_touches
 from football_tracking.physics.kinematics import time_to_intercept
 from football_tracking.physics.pitch_control import control_at_point
 from football_tracking.space_control import TEAM_ID, player_batches, slot_player_ids
@@ -122,13 +143,37 @@ def calibrate(control, slope: float, shift: float):
     return 1 / (1 + np.exp(-(slope * np.log(p / (1 - p)) + shift)))
 
 
+def _two_curves(score, aerial, curves: dict) -> np.ndarray:
+    """``calibrate`` with the ground or the aerial (slope, shift) of ``curves``;
+    NaN where the score or aerial is NaN."""
+    aerial = np.asarray(aerial, dtype=float)
+    ground = calibrate(score, *curves["ground"])
+    lofted = calibrate(score, *curves["aerial"])
+    return np.where(np.isnan(aerial), np.nan, np.where(aerial == 1, lofted, ground))
+
+
 def pass_probability(control, aerial) -> np.ndarray:
     """p_success: ``calibrate`` with the ground or the aerial curve of
     ``config.PASS_CALIBRATION``. NaN where control or aerial is NaN."""
-    aerial = np.asarray(aerial, dtype=float)
-    ground = calibrate(control, *PASS_CALIBRATION["ground"])
-    lofted = calibrate(control, *PASS_CALIBRATION["aerial"])
-    return np.where(np.isnan(aerial), np.nan, np.where(aerial == 1, lofted, ground))
+    return _two_curves(control, aerial, PASS_CALIBRATION)
+
+
+def pass_probability_at_kick(p_teammate, p_opponent, peak_z) -> np.ndarray:
+    """p_success_kick, from the first touch at the kick.
+
+    q = p_teammate / (p_teammate + p_opponent): the chance a teammate gets the
+    ball if anyone does (the label, completed vs intercepted, leaves out passes
+    that went out). Calibrated with ``config.PASS_KICK_CALIBRATION``: the
+    lofted curve where the predicted path peaks above AERIAL_HEIGHT_M, the
+    ground curve otherwise. NaN where nobody can reach the ball (q = 0/0) or
+    an input is NaN.
+    """
+    mate, opp = np.asarray(p_teammate, dtype=float), np.asarray(p_opponent, dtype=float)
+    peak = np.asarray(peak_z, dtype=float)
+    reachable = mate + opp > 1e-9
+    q = np.divide(mate, mate + opp, out=np.full_like(mate, np.nan), where=reachable)
+    lofted = np.where(np.isnan(peak), np.nan, peak > AERIAL_HEIGHT_M)
+    return _two_curves(q, lofted, PASS_KICK_CALIBRATION)
 
 
 def _ball_track(frames: pd.DataFrame) -> pd.DataFrame:
@@ -246,7 +291,7 @@ def path_start(passes: pd.DataFrame, frames: pd.DataFrame) -> pd.DataFrame:
 
 def first_touch_at_kick(passes: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataFrame,
                         half_length: float, half_width: float, sigma: float = SIGMA_ARRIVAL_S,
-                        rate: float = RATE, reach: float = REACH_M,
+                        rate: float = FIRST_TOUCH_RATE, reach: float = REACH_M,
                         horizon_s: float = PATH_HORIZON_S) -> pd.DataFrame:
     """Who would reach the ball first, from what is known when it is struck.
 
@@ -262,11 +307,17 @@ def first_touch_at_kick(passes: pd.DataFrame, frames: pd.DataFrame, positions: p
     likely_receiver_id  the teammate with the highest chance: for a failed
                         pass, the best guess of whom it was meant for
     p_likely_receiver   his chance to be first
+    predicted_peak_z_m  the highest point of the predicted path (m): lofted
+                        above AERIAL_HEIGHT_M, known at the kick
+
+    The control rate is the pass model's (config.FIRST_TOUCH_RATE, 9 /s);
+    the arrival spread and the reach are Spearman's.
 
     NaN (None for the receiver) where the launch velocity is NaN.
     """
     out = pd.DataFrame({"p_teammate_first": np.nan, "p_opponent_first": np.nan, "p_nobody": np.nan,
-                        "likely_receiver_id": None, "p_likely_receiver": np.nan}, index=passes.index)
+                        "likely_receiver_id": None, "p_likely_receiver": np.nan, "predicted_peak_z_m": np.nan},
+                       index=passes.index)
     start = path_start(passes, frames)
     ok = start["t0_s"].notna().to_numpy()
     if not ok.any():
@@ -294,6 +345,7 @@ def first_touch_at_kick(passes: pd.DataFrame, frames: pd.DataFrame, positions: p
     rows = np.arange(len(sub))
     out.loc[ok, "likely_receiver_id"] = np.where(has, ids[rows, best], None)
     out.loc[ok, "p_likely_receiver"] = np.where(has, p_player[rows, best], np.nan)
+    out.loc[ok, "predicted_peak_z_m"] = np.asarray(path_z, dtype=float).max(axis=1)
     return out
 
 
@@ -375,7 +427,8 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
     time_to_pressure_s, control_at_passer), the model (control_at_target,
     p_success) and the first touch at the kick (``first_touch_at_kick``:
     p_teammate_first, p_opponent_first, p_nobody, likely_receiver_id,
-    p_likely_receiver; the pitch size tells when the ball is out).
+    p_likely_receiver, predicted_peak_z_m; the pitch size tells when the ball
+    is out) with its calibrated probability p_success_kick.
     """
     p = events[(events["event_type"] == "PASS") & events["synced_frame_id"].notna()].copy()
     p = p.rename(columns={"synced_frame_id": "kick_frame_id"})
@@ -400,6 +453,8 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
     p["aerial"] = pd.array(aerial, dtype="Float64").astype("boolean")  # NaN -> <NA>
     p["p_success"] = pass_probability(p["control_at_target"].to_numpy(), aerial)
     p = p.join(first_touch_at_kick(p, frames, positions, pitch_length / 2, pitch_width / 2))
+    p["p_success_kick"] = pass_probability_at_kick(p["p_teammate_first"], p["p_opponent_first"],
+                                                   p["predicted_peak_z_m"])
 
     cols = ["match_id", "event_id", "period_id", "team", "player_id", "receiver_player_id", "spadl_type",
             "result", "completed", "kick_frame_id", "receive_frame_id", "start_x", "start_y", "end_x", "end_y",
@@ -407,7 +462,8 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
             "launch_vz", "launch_speed_ms", "launch_elevation_deg",
             "nearest_opponent_m", "opponents_within_radius", "under_pressure",
             "time_to_pressure_s", "control_at_passer", "control_at_target", "p_success",
-            "p_teammate_first", "p_opponent_first", "p_nobody", "likely_receiver_id", "p_likely_receiver"]
+            "p_teammate_first", "p_opponent_first", "p_nobody", "likely_receiver_id", "p_likely_receiver",
+            "predicted_peak_z_m", "p_success_kick"]
     return p[cols].sort_values(["period_id", "kick_frame_id"], ignore_index=True)
 
 
@@ -426,6 +482,11 @@ def pass_summary(passes: pd.DataFrame, by: str = "team", players: pd.DataFrame |
     median_time_to_pressure_s   typical time the fastest opponent needed to reach
                      the ball at the kick: lower = more closely pressed
     aerial_pct       share of lofted passes (ball above AERIAL_HEIGHT_M)
+    expected_kick_pct, above_expected_kick_pp
+                     the same comparison with p_success_kick, the pass judged
+                     at the kick: a failed pass is not judged where it was cut
+                     out. Over the passes it can score (all but ~0.2%); NaN
+                     for outputs written before it existed.
     """
     labelled = passes[passes["completed"].notna() & passes["p_success"].notna()]
     g = labelled.groupby(by)
@@ -439,6 +500,13 @@ def pass_summary(passes: pd.DataFrame, by: str = "team", players: pd.DataFrame |
         "aerial_pct": g["aerial"].mean().astype(float) * 100,
     })
     out["above_expected_pp"] = out["completion_pct"] - out["expected_pct"]
+    if "p_success_kick" in labelled:
+        kick = labelled.assign(gap=labelled["completed"].astype(float) - labelled["p_success_kick"])
+        g_kick = kick.groupby(by)
+        out["expected_kick_pct"] = g_kick["p_success_kick"].mean() * 100
+        out["above_expected_kick_pp"] = g_kick["gap"].mean() * 100
+    else:
+        out["expected_kick_pct"] = out["above_expected_kick_pp"] = np.nan
     pressed = labelled[labelled["under_pressure"].astype(bool)].groupby(by)
     out["pressed_above_expected_pp"] = (pressed["completed"].mean().astype(float) - pressed["p_success"].mean()) * 100
     out = out[out["n_passes"] >= min_passes].round(1).reset_index()

@@ -26,7 +26,8 @@ def _passes():
         "completed": pd.array([True, True, False, pd.NA, False], dtype="boolean"),
         "p_success": [0.9, 0.8, 0.4, 0.5, 0.5], "under_pressure": [False, True, False, False, True],
         "length_m": [10.0, 20.0, 30.0, 40.0, 50.0], "time_to_pressure_s": [2.0, 1.0, 2.5, 3.0, 0.8],
-        "aerial": pd.array([False, False, True, True, True], dtype="boolean")})
+        "aerial": pd.array([False, False, True, True, True], dtype="boolean"),
+        "p_success_kick": [0.8, 0.7, 0.3, 0.5, 0.4]})
 
 
 def test_match_info_reads_the_header(tmp_path):
@@ -70,6 +71,8 @@ def test_team_match_table():
     assert t.loc["home", "above_expected_pp"] == pytest.approx(-3.3)
     assert t.loc["home", "pressed_above_expected_pp"] == pytest.approx(20.0)  # 1 pressed pass, p 0.8, completed
     assert t.loc["home", "aerial_pct"] == pytest.approx(33.3)
+    assert t.loc["home", "expected_kick_pct"] == pytest.approx(60.0)       # mean(0.8, 0.7, 0.3)
+    assert t.loc["home", "above_expected_kick_pp"] == pytest.approx(6.7)
 
 
 def test_team_phase_table_puts_zones_in_columns():

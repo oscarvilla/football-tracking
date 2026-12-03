@@ -104,7 +104,8 @@ def test_pass_summary_compares_completion_with_the_model():
     p = pd.DataFrame({"team": "home", "completed": pd.array([True, False, pd.NA], dtype="boolean"),
                       "p_success": [0.8, 0.4, 0.9], "under_pressure": [True, False, False],
                       "length_m": [10.0, 30.0, 50.0], "time_to_pressure_s": [0.9, 2.1, 1.0],
-                      "aerial": pd.array([False, True, True], dtype="boolean")})
+                      "aerial": pd.array([False, True, True], dtype="boolean"),
+                      "p_success_kick": [0.6, 0.2, 0.9]})
     row = passes.pass_summary(p).iloc[0]
     assert row["n_passes"] == 2
     assert row["completion_pct"] == pytest.approx(50.0)
@@ -114,6 +115,12 @@ def test_pass_summary_compares_completion_with_the_model():
     assert row["pressed_above_expected_pp"] == pytest.approx(20.0)
     assert row["median_time_to_pressure_s"] == pytest.approx(1.5)
     assert row["aerial_pct"] == pytest.approx(50.0)
+    # judged at the kick: expected mean(0.6, 0.2) = 40%, so 10 points above
+    assert row["expected_kick_pct"] == pytest.approx(40.0)
+    assert row["above_expected_kick_pp"] == pytest.approx(10.0)
+    # outputs written before p_success_kick existed: NaN, not an error
+    old = passes.pass_summary(p.drop(columns="p_success_kick")).iloc[0]
+    assert np.isnan(old["expected_kick_pct"]) and np.isnan(old["above_expected_kick_pp"])
 
 
 def test_calibration_is_platt_scaling_of_the_log_odds():
@@ -259,3 +266,29 @@ def test_first_touch_at_kick_leaves_out_the_passer_and_reads_both_teams_alike():
     assert got["p_teammate_first"] > 0.95
     assert got["p_likely_receiver"] == pytest.approx(got["p_teammate_first"], abs=1e-6)
     assert got[PROBS].tolist() == pytest.approx(flip[PROBS].tolist(), abs=1e-6)
+
+
+def test_the_pass_probability_at_the_kick_uses_the_teammates_share_and_the_predicted_height():
+    """Teammate 0.6, opponent 0.2 (nobody 0.2): q = 0.6 / 0.8 = 0.75, logit 3.
+    Ground (peak 0.3 m): sigmoid(1.182 ln 3 + 1.272) = 0.929. Lofted (peak
+    6 m): sigmoid(0.685 ln 3 + 0.160) = 0.713. Nobody can reach it (0 and 0)
+    or the height is unknown: NaN."""
+    got = passes.pass_probability_at_kick([0.6, 0.6, 0.0, 0.6], [0.2, 0.2, 0.0, 0.2], [0.3, 6.0, 0.0, np.nan])
+    assert got[0] == pytest.approx(1 / (1 + np.exp(-(1.182 * np.log(3) + 1.272))), abs=1e-9)
+    assert got[1] == pytest.approx(1 / (1 + np.exp(-(0.685 * np.log(3) + 0.160))), abs=1e-9)
+    assert got[0] == pytest.approx(0.929, abs=1e-3) and got[1] == pytest.approx(0.713, abs=1e-3)
+    assert np.isnan(got[2]) and np.isnan(got[3])
+
+
+def test_the_predicted_path_peaks_where_the_launch_says():
+    """Kicked with 6 m/s upwards: the ball peaks at 6^2 / (2 x 9.81) = 1.83 m,
+    below 2 m, so a pass on the ground curve. The path is sampled every
+    0.04 s, the nearest sample 1 cm off the apex in time: within 1 mm."""
+    frames = _kicked_ball(n=200)
+    pos = _positions(100, [("H1", "home", 0, 0), ("H2", "home", 20, 8), ("A1", "away", -20, -20)])
+    p = pd.DataFrame({"period_id": [1], "team": ["home"], "player_id": ["H1"],
+                      "kick_frame_id": [100.0], "receive_frame_id": [np.nan]})
+    got = passes.first_touch_at_kick(p.join(passes.launch_velocity(p, frames)), frames, pos, 52.5, 34.0).iloc[0]
+    assert 6.0 ** 2 / (2 * 9.81) == pytest.approx(1.835, abs=1e-3)
+    assert got["predicted_peak_z_m"] == pytest.approx(6.0 ** 2 / (2 * 9.81), abs=1e-3)
+    assert got["likely_receiver_id"] == "H2"

@@ -553,17 +553,26 @@ Per pass (`passes.parquet`, one row per synced DFL `PASS` event):
   Who the pass was meant for is not in the data. Guessing it from the
   ball's direction in the first 0.3 s picks the right teammate on only
   72–76% of completed passes; `likely_receiver_id` (below, first touch at
-  the kick) picks him on 91.5%.
+  the kick) picks him on 92.4%.
 - **First touch at the kick** (`first_touch_at_kick`, step 3 of the
   trajectory model, see "How the ball travels"): from what is known when
   the ball is struck, who would control it first?
   - `p_teammate_first`, `p_opponent_first`, `p_nobody`: the chance that a
     teammate, an opponent or nobody (out of play, never reached within 5 s)
-    controls the ball first. They add up to 1. Raw model output, not yet
-    calibrated.
+    controls the ball first. They add up to 1.
   - `likely_receiver_id`, `p_likely_receiver`: the teammate with the highest
     chance, and that chance. For a failed pass, the best guess of whom it
     was meant for.
+  - `predicted_peak_z_m`: the highest point of the predicted path, so
+    "lofted" (above 2 m) is known at the kick.
+  - `p_success_kick`: **the pass probability judged at the kick**, next to
+    `p_success`. It never looks at where the ball ended, so a failed pass
+    is judged as struck, not at the spot where it was cut out. Calibrated
+    and validated in step 3b (see "How the ball travels"):
+    - ground: `sigmoid(1.182 · logit(q) + 1.272)`
+    - lofted: `sigmoid(0.685 · logit(q) + 0.160)`
+
+    with `q = p_teammate_first / (p_teammate_first + p_opponent_first)`.
 
 This is the original pitch_control project's definition, with two upgrades:
 the real kick frame instead of the logged time, and the tracked end point
@@ -964,11 +973,18 @@ points per match. It is too sure at the low end: passes rated 0–30% complete
 25%, those rated 30–50% complete 35% (900 passes together). AUC 0.915 before
 the kick, against 0.933 for `p_success`, which sees where the ball ended. The
 likely receiver with the new rate is the actual one on 92.5% of completed
-passes. 5,781 of 5,793 labelled passes with a path are scored; for the other
+passes (92.4% in the pipeline, which also scores the 12 passes left out here). 5,781 of 5,793 labelled passes with a path are scored; for the other
 12 nobody can reach the ball under some setting of the grid.
 
-Next (step 3c): `p_success_kick` in `passes.parquet` and an expectation at
-the kick in the pass summaries.
+*In the pipeline* (step 3c). `passes.p_success_kick` with the control rate
+of 9 /s (`config.FIRST_TOUCH_RATE`) and the two curves
+(`config.PASS_KICK_CALIBRATION`); the physics module keeps Spearman's 4.3
+as its default. Rebuilt from the processed data of all 7 matches, on the
+5,787 labelled passes it scores: ROC-AUC 0.915 (`p_success`: 0.937 on the
+same passes), mean predicted 80.9% against 80.9% completed. Lofted at the
+kick (predicted peak above 2 m) agrees with the measured height on 97.6% of
+passes. The pass summaries gain `expected_kick_pct` and
+`above_expected_kick_pp`: completion against the passes as struck.
 
 J03WPY:
 
@@ -1024,7 +1040,7 @@ uv run python -m football_tracking.compare        # every match in data/outputs/
 | Table | Grain | Columns |
 |---|---|---|
 | `matches.csv` | match | competition, season, matchday, kick-off (UTC), teams, official score, announced formations |
-| `team_match.csv` | match × team | opponent, goals for/against, result (W/D/L), points, `possession_pct`, `players_used`, team `distance_km`, `hsr_m`, `sprint_m`, `top_speed_kmh`, passes: `n_passes`, `completion_pct`, `expected_pct`, `above_expected_pp`, `under_pressure_pct`, `pressed_above_expected_pp`, `median_time_to_pressure_s`, `aerial_pct` |
+| `team_match.csv` | match × team | opponent, goals for/against, result (W/D/L), points, `possession_pct`, `players_used`, team `distance_km`, `hsr_m`, `sprint_m`, `top_speed_kmh`, passes: `n_passes`, `completion_pct`, `expected_pct`, `above_expected_pp`, `under_pressure_pct`, `pressed_above_expected_pp`, `median_time_to_pressure_s`, `aerial_pct`, `expected_kick_pct`, `above_expected_kick_pp` (filled once the matches are rerun with step 3c) |
 | `team_match_phase.csv` | match × team × phase | `width`, `length`, `line_height`, `centroid_x`, `control_<zone>_pct` for whole pitch, defensive, middle, attacking third |
 | `player_match.csv` | match × player | everything in `physical_summary.csv` plus the pass columns |
 
@@ -1096,9 +1112,11 @@ Numbers are from J03WPY.
 | | | `aerial`, `peak_ball_z_m` | The ball rose above 2 m between kick and reception |
 | | | `launch_speed_ms`, `launch_elevation_deg` | How the ball left the foot: mean horizontal speed over the first 0.24 s, and angle above the ground. Median 14.8 m/s and 1° on the ground, 17.2 m/s and 23° lofted |
 | | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = that, calibrated as a pass probability (one curve for ground, one for aerial passes; fitted on 7 matches) |
-| | | `p_teammate_first`, `p_opponent_first`, `p_nobody` | From what is known when the ball is struck: chance that a teammate, an opponent or nobody controls it first (physics ball path + first touch). Add up to 1; not yet calibrated |
+| | | `p_teammate_first`, `p_opponent_first`, `p_nobody` | From what is known when the ball is struck: chance that a teammate, an opponent or nobody controls it first (physics ball path + first touch). Add up to 1 |
+| | | `p_success_kick`, `predicted_peak_z_m` | The pass probability judged at the kick, never at where the ball ended (one curve for ground, one for lofted balls, lofted = predicted peak above 2 m). ROC-AUC 0.915 against 0.937 for `p_success` |
 | | | `likely_receiver_id`, `p_likely_receiver` | The teammate most likely to get the ball first: for a failed pass, whom it was probably meant for. Right on 91.5% of completed passes |
 | `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
+| | | `expected_kick_pct`, `above_expected_kick_pp` | The same against `p_success_kick`: the passes judged as struck, so a failed pass is not judged where it was cut out |
 | | | `pressed_above_expected_pp` | The same gap over passes with an opponent within 3 m: who holds up when closed down |
 | `comparison/team_match.csv` | match × team | `possession_pct` | % of live-ball time in the team's possession phase |
 | | | `distance_km`, `hsr_m`, `sprint_m` | Team totals, substitutes included (`players_used` beside them) |
