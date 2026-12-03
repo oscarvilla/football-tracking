@@ -35,7 +35,10 @@ The passer's pressure is not the pass's difficulty; direction and target
 are. The pass model scores the target, and its expectation tracks almost
 every one of these patterns. One cell sits below it: forward passes under
 pressure from the defensive third complete 58% against 65% expected
-(−7 ± 6 points), possibly clearances under pressure.
+(−7 ± 6 points). It is not a centre-back weakness but a defender one: every
+defensive role falls short there, and pressed defenders fall short
+everywhere, while pressed midfielders and forwards do not (see "Who falls
+short under pressure" below).
 
 **Evidence.** Time to pressure = the fastest opponent's time to reach the
 ball at the kick (`passes.time_to_pressure_s`). ± = 95% interval of the
@@ -105,9 +108,39 @@ passes in both:
 | middle | sideways | 86.9% ± 3.0 (489) | 97.3% ± 1.6 (372) |
 | attacking | sideways | 74.3% ± 5.1 (284) | 47.8% ± 7.8 (159; 26 m, 77% aerial) |
 
+**Who falls short under pressure.** Split by the passer's line-up role
+(pressed < 1.5 s, free ≥ 2 s; completed vs expected, in points):
+
+| Role | Defensive third, forward, pressed | All passes, pressed | All passes, free |
+|---|---|---|---|
+| centre back | −6.8 ± 9.6 (99; 47% aerial) | −2.6 ± 3.7 (452) | +0.3 ± 1.7 (562) |
+| full back | −11.7 ± 14.8 (43) | −3.3 ± 4.3 (376) | +6.1 ± 4.6 (247) |
+| defensive midfielder | −2.8 ± 13.9 (46) | −2.1 ± 3.3 (566) | +2.0 ± 4.9 (231) |
+| goalkeeper | −21.6 ± 20.2 (21; 49 m, 91% aerial) | −17.4 ± 18.2 (29) | +1.5 ± 3.4 (480) |
+| other (midfield, attack) | +0.3 ± 18.7 (26) | +1.7 ± 2.9 (814) | +2.3 ± 6.5 (196) |
+
+- **Centre backs pass as well as the model expects when they have time:**
+  95.7% completed against 95.5% expected. There is no sign of a general
+  skill gap.
+- **Pressed, every defensive role falls short:** together −2.9 ± 2.1
+  points over 1,423 passes, beyond the noise. Pressed midfielders and
+  forwards are +1.7 ± 2.9.
+- **In the defensive-third forward cell, centre backs are not the worst.**
+  Full backs and goalkeepers fall further below; each role's interval is
+  wide on its own.
+- **What the pressed defenders' forward balls look like:** half go in the
+  air (47% for centre backs, against 17% when free), the hurried long ball
+  rather than the chosen one. The model rates a ball by where it ended, not
+  by how rushed the strike was.
+
+So the shortfall belongs to defenders closed down, of any role, not to
+centre backs as passers.
+
 **Caveats.**
 - 7 matches, 5 of them Düsseldorf's: a description of these games, not a
   law of football.
+- Roles are line-up positions: a substitute counts in the position the
+  line-up lists for him.
 - The "expected" column comes from a calibration fitted on these same
   passes. It shows the model *can* account for the pattern; it is not an
   independent test.
@@ -123,6 +156,9 @@ passes in both:
 **Next.**
 - Per team: does one team pass backward more than another under the same
   pressure?
-- Per position: centre-backs vs midfielders vs forwards.
+- Per position: done for this cell and for pressed vs free (above).
+  Next: per player within a role, once there are more matches.
 - Crosses on their own, using DFL's cross flag.
-- Defensive-third forward passes under pressure: clearances?
+- Defensive-third forward passes under pressure: the first-touch model
+  (judged at the kick, not where the ball ended) will tell whether the
+  rushed long ball was a bad choice or a bad strike.

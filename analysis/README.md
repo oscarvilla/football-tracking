@@ -33,7 +33,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `pass_calibration_multi.py` | Which recalibration generalises? Shift vs Platt, leave-one-match-out | `data/outputs/` with `passes.parquet` per match |
 | `pass_flight_time.py` | Does the ball's flight time improve the pass model? Hard and soft forms, nested leave-one-match-out | `data/processed/` (kick frames only) + `data/outputs/` |
 | `pass_pressure.py` | Pressure on the passer: does it lower success, change the choice, improve the model? Also tests the aerial curve | `data/processed/` (kick frames) + `data/outputs/` |
-| `pressure_bands.py` | Completion vs time on the ball, in ten equal bands and by pitch third (`docs/INSIGHTS.md`, insight 1) | `data/outputs/` with `passes.parquet` per match |
+| `pressure_bands.py` | Completion vs time on the ball: ten equal bands, by pitch third, by direction, and by the passer's role (`docs/INSIGHTS.md`, insight 1) | `data/outputs/` with `passes.parquet` per match and `comparison/player_match.csv` |
 | `ball_flight.py` | How does the ball travel? Launch speed and angle, deceleration vs speed on the ground and in the air, gravity check | `data/processed/` + `data/outputs/` |
 | `ball_path_laws.py` | Which law best predicts where an untouched ball goes? None, exponential, measured table, physics, and the `physics/ball.py` module | `data/processed/` + `data/outputs/` |
 | `first_touch_check.py` | First check of the before-the-kick pass model (ball path + first touch) on real passes, before calibration | `data/processed/` + `data/outputs/`, all 7 matches |

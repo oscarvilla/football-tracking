@@ -10,7 +10,9 @@ time_to_pressure_s and p_success) and prints:
   2. the same by pitch third, seen from the passing team (where the pass
      starts; thirds of a 105 m pitch, the defensive third nearest its own goal);
   3. the same by pass direction;
-  4. direction x third, pressed (< 1.5 s) vs free (>= 2 s).
+  4. direction x third, pressed (< 1.5 s) vs free (>= 2 s);
+  5. by the passer's role (line-up position, from comparison/player_match.csv):
+     the defensive-third forward cell, and all passes, pressed vs free.
 
 Direction, from the ball's start to its end, seen from the passing team:
 forward = within 45 degrees of the line towards the opponent's goal,
@@ -69,3 +71,19 @@ t = t.reset_index()
 t = t[t.iloc[:, 2] != "mid"]
 print(t[["third", "direction", t.columns[2], "n", "completed_pct", "ci95_pp", "expected_pct", "median_length_m",
          "aerial_pct"]].to_string(index=False))
+
+print("\n5. by the passer's role (line-up position):")
+ROLE = {"Goalkeeper": "goalkeeper", "LeftCenterBack": "centre back", "RightCenterBack": "centre back",
+        "CenterBack": "centre back", "LeftBack": "full back", "RightBack": "full back",
+        "LeftWingBack": "full back", "RightWingBack": "full back", "CenterDefensiveMidfield": "defensive mid",
+        "LeftDefensiveMidfield": "defensive mid", "RightDefensiveMidfield": "defensive mid"}
+roster = pd.read_csv(out / "comparison" / "player_match.csv", usecols=["match_id", "player_id", "position"])
+p = p.merge(roster, on=["match_id", "player_id"], how="left")
+p["role"] = p["position"].map(ROLE).fillna("other (midfield, attack)")
+p["press"] = press.to_numpy()
+cell = p[(p["third"] == "defensive") & (p["direction"] == "forward") & (p["press"] != "mid")]
+cols = ["n", "completed_pct", "ci95_pp", "expected_pct", "diff_pp", "median_length_m", "aerial_pct"]
+print("defensive third, forward:")
+print(bands(cell.groupby(["role", "press"], observed=True))[cols].to_string())
+print("all passes:")
+print(bands(p[p["press"] != "mid"].groupby(["role", "press"], observed=True))[cols].to_string())
