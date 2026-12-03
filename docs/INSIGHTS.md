@@ -11,62 +11,99 @@ went out are excluded).
 
 ---
 
-## 1. Under pressure, players compensate, and in the final third the relation reverses
+## 1. Under pressure, players pass backward; in the final third, free players cross
 
-**Claim.** More time on the ball does not steadily mean more successful
-passes. Pooled over the pitch, completion is flat at 76–78% while an
-opponent can reach the ball within ~2 s, then jumps to 84–86% beyond 2 s
-(nearest opponent ~7 m or more). Inside the pressed range players play
-safer: the more pressed, the shorter and more backward the pass. Split by
-pitch third, the pooled picture turns out to be a mix of two opposite
-behaviours:
+**Claim.** Pooled over all passes, more time on the ball does not steadily
+mean more successful passes: completion is flat at 76–78% while an opponent
+can reach the ball within ~2 s, then jumps to 84–86% beyond (nearest
+opponent ~7 m or more). Two splits explain it:
 
-- **Own half (defensive and middle thirds):** more time, more success.
-  The free passer completes 88–92%.
-- **Attacking third:** the reverse. Pressed passes are completed 77% of the
-  time, free ones 53.5%. A pressed attacker lays the ball off short and
-  backward (8.8 m, 39% backward). A free one attempts the hard pass: crosses
-  and balls into the box (24 m, 72% in the air).
+- **By direction, more time does mean more success.** Forward passes go
+  from 58% (most pressed) to 72% (free), sideways from 84% to 91%, backward
+  from 94% to 100%. Direction matters far more than pressure: forward
+  passes complete 58–72%, backward ones 94–100%.
+- **Pressed players choose backward.** 32% of passes under 1 s of pressure
+  go backward, 8% of those with 2 s or more. Backward passes almost always
+  arrive, so the safer choices hide the pressure effect in the pooled curve.
+- **In the attacking third the relation reverses, because of crosses.**
+  Pressed passes there complete 77%, free ones 53.5%. The free ones are
+  mostly sideways balls in the air from wide areas into the box: free
+  sideways passes in the attacking third complete 48% (159 passes, 77%
+  aerial, median 26 m), pressed sideways ones 74%.
 
-The passer's pressure is not the pass's difficulty. The target is. The pass
-model scores the target, and its expectation tracks every one of these
-patterns.
+The passer's pressure is not the pass's difficulty; direction and target
+are. The pass model scores the target, and its expectation tracks almost
+every one of these patterns. One cell sits below it: forward passes under
+pressure from the defensive third complete 58% against 65% expected
+(−7 ± 6 points), possibly clearances under pressure.
 
 **Evidence.** Time to pressure = the fastest opponent's time to reach the
 ball at the kick (`passes.time_to_pressure_s`). ± = 95% interval of the
 completion rate from the band size alone. Expected = mean `p_success`.
+Direction, from the ball's start to its end, seen from the passing team:
+forward = within 45° of the line to the opponent's goal, backward = within
+45° of the line to its own goal, sideways = the rest (51% of passes are
+sideways, 34% forward, 15% backward).
 
 Ten equal-sized bands, whole pitch:
 
-| Time to pressure | Passes | Completed | Expected | Median length | Backward | Nearest opponent |
+| Time to pressure | Passes | Completed | Expected | Median length | Forward | Backward | Nearest opponent |
+|---|---|---|---|---|---|---|---|
+| 0.65–1.16 s | 580 | 76.0% ± 3.5 | 78.5% | 10.8 m | 31% | 31% | 1.9 m |
+| 1.16–1.30 s | 572 | 78.1% ± 3.4 | 78.8% | 13.3 m | 35% | 23% | 2.2 m |
+| 1.30–1.41 s | 575 | 77.9% ± 3.4 | 78.7% | 14.1 m | 36% | 20% | 2.3 m |
+| 1.41–1.52 s | 628 | 78.2% ± 3.2 | 79.3% | 14.0 m | 36% | 16% | 2.6 m |
+| 1.52–1.62 s | 529 | 75.8% ± 3.6 | 78.3% | 15.2 m | 33% | 14% | 3.1 m |
+| 1.62–1.77 s | 609 | 78.0% ± 3.3 | 76.7% | 16.4 m | 36% | 14% | 4.1 m |
+| 1.77–1.98 s | 572 | 78.0% ± 3.4 | 78.0% | 17.5 m | 37% | 9% | 5.2 m |
+| 1.98–2.29 s | 597 | 85.9% ± 2.8 | 82.3% | 18.2 m | 33% | 11% | 7.0 m |
+| 2.29–2.80 s | 569 | 86.3% ± 2.8 | 84.4% | 19.9 m | 29% | 11% | 9.8 m |
+| ≥ 2.80 s | 583 | 84.4% ± 2.9 | 83.8% | 23.0 m | 33% | 2% | 17.2 m |
+
+By direction:
+
+| Direction | Time to pressure | Passes | Completed | Expected | Median length | Aerial |
 |---|---|---|---|---|---|---|
-| 0.65–1.16 s | 580 | 76.0% ± 3.5 | 78.5% | 10.8 m | 43% | 1.9 m |
-| 1.16–1.30 s | 572 | 78.1% ± 3.4 | 78.8% | 13.3 m | 35% | 2.2 m |
-| 1.30–1.41 s | 575 | 77.9% ± 3.4 | 78.7% | 14.1 m | 35% | 2.3 m |
-| 1.41–1.52 s | 628 | 78.2% ± 3.2 | 79.3% | 14.0 m | 31% | 2.6 m |
-| 1.52–1.62 s | 529 | 75.8% ± 3.6 | 78.3% | 15.2 m | 32% | 3.1 m |
-| 1.62–1.77 s | 609 | 78.0% ± 3.3 | 76.7% | 16.4 m | 30% | 4.1 m |
-| 1.77–1.98 s | 572 | 78.0% ± 3.4 | 78.0% | 17.5 m | 24% | 5.2 m |
-| 1.98–2.29 s | 597 | 85.9% ± 2.8 | 82.3% | 18.2 m | 26% | 7.0 m |
-| 2.29–2.80 s | 569 | 86.3% ± 2.8 | 84.4% | 19.9 m | 26% | 9.8 m |
-| ≥ 2.80 s | 583 | 84.4% ± 2.9 | 83.8% | 23.0 m | 14% | 17.2 m |
+| forward | < 1.25 s | 297 | 57.6% ± 5.6 | 60.5% | 12.8 m | 41% |
+| | 1.25–1.5 s | 471 | 59.7% ± 4.4 | 63.4% | 14.5 m | 40% |
+| | 1.5–2 s | 662 | 61.0% ± 3.7 | 61.2% | 18.1 m | 41% |
+| | ≥ 2 s | 547 | 72.0% ± 3.8 | 68.8% | 22.3 m | 53% |
+| sideways | < 1.25 s | 357 | 84.3% ± 3.8 | 82.9% | 11.8 m | 17% |
+| | 1.25–1.5 s | 615 | 84.4% ± 2.9 | 84.7% | 13.6 m | 15% |
+| | 1.5–2 s | 958 | 83.5% ± 2.4 | 83.7% | 16.1 m | 17% |
+| | ≥ 2 s | 1,035 | 90.8% ± 1.8 | 89.5% | 20.2 m | 20% |
+| backward | < 1.25 s | 250 | 94.4% ± 2.9 | 94.4% | 11.7 m | 5% |
+| | 1.25–1.5 s | 247 | 93.9% ± 3.0 | 95.7% | 13.3 m | 5% |
+| | 1.5–2 s | 241 | 96.7% ± 2.3 | 97.6% | 14.6 m | 6% |
+| | ≥ 2 s | 134 | 100% (134 of 134) | 99.2% | 16.3 m | 21% |
 
 By pitch third, where the pass starts, seen from the passing team:
 
-| Third | Time to pressure | Passes | Completed | Expected | Median length | Backward | Aerial |
-|---|---|---|---|---|---|---|---|
-| defensive | < 1.25 s | 188 | 81.4% ± 5.6 | 82.2% | 15.7 m | 37% | 27% |
-| | 1.25–1.5 s | 336 | 75.6% ± 4.6 | 80.9% | 16.6 m | 31% | 28% |
-| | 1.5–2 s | 539 | 78.8% ± 3.4 | 80.6% | 19.8 m | 27% | 30% |
-| | ≥ 2 s | 848 | 88.1% ± 2.2 | 86.6% | 21.6 m | 12% | 28% |
-| middle | < 1.25 s | 492 | 77.6% ± 3.7 | 79.7% | 12.4 m | 43% | 21% |
-| | 1.25–1.5 s | 685 | 81.0% ± 2.9 | 81.6% | 13.6 m | 34% | 20% |
-| | 1.5–2 s | 921 | 82.8% ± 2.4 | 81.8% | 16.1 m | 32% | 21% |
-| | ≥ 2 s | 666 | 92.0% ± 2.1 | 88.9% | 17.4 m | 29% | 22% |
-| attacking | < 1.25 s | 224 | 77.2% ± 5.5 | 73.5% | 8.8 m | 39% | 20% |
-| | 1.25–1.5 s | 312 | 71.5% ± 5.0 | 72.2% | 11.4 m | 33% | 20% |
-| | 1.5–2 s | 401 | 62.1% ± 4.7 | 63.6% | 13.2 m | 23% | 25% |
-| | ≥ 2 s | 202 | 53.5% ± 6.9 | 53.8% | 24.3 m | 40% | 72% |
+| Third | Time to pressure | Passes | Completed | Expected | Median length | Forward | Backward | Aerial |
+|---|---|---|---|---|---|---|---|---|
+| defensive | < 1.25 s | 188 | 81.4% ± 5.6 | 82.2% | 15.7 m | 45% | 20% | 27% |
+| | 1.25–1.5 s | 336 | 75.6% ± 4.6 | 80.9% | 16.6 m | 45% | 16% | 28% |
+| | 1.5–2 s | 539 | 78.8% ± 3.4 | 80.6% | 19.8 m | 46% | 9% | 30% |
+| | ≥ 2 s | 848 | 88.1% ± 2.2 | 86.6% | 21.6 m | 38% | 3% | 28% |
+| middle | < 1.25 s | 492 | 77.6% ± 3.7 | 79.7% | 12.4 m | 33% | 29% | 21% |
+| | 1.25–1.5 s | 685 | 81.0% ± 2.9 | 81.6% | 13.6 m | 36% | 20% | 20% |
+| | 1.5–2 s | 921 | 82.8% ± 2.4 | 81.8% | 16.1 m | 34% | 16% | 21% |
+| | ≥ 2 s | 666 | 92.0% ± 2.1 | 88.9% | 17.4 m | 31% | 14% | 22% |
+| attacking | < 1.25 s | 224 | 77.2% ± 5.5 | 73.5% | 8.8 m | 22% | 31% | 20% |
+| | 1.25–1.5 s | 312 | 71.5% ± 5.0 | 72.2% | 11.4 m | 23% | 20% | 20% |
+| | 1.5–2 s | 401 | 62.1% ± 4.7 | 63.6% | 13.2 m | 25% | 11% | 25% |
+| | ≥ 2 s | 202 | 53.5% ± 6.9 | 53.8% | 24.3 m | 11% | 10% | 72% |
+
+Direction × third, pressed (< 1.5 s) vs free (≥ 2 s), the cells with 90+
+passes in both:
+
+| Third | Direction | Pressed | Free |
+|---|---|---|---|
+| defensive | forward | 57.9% ± 6.3 (235; expected 65.3%) | 69.1% ± 5.1 (320; 42 m, 61% aerial) |
+| defensive | sideways | 92.5% ± 3.7 (199) | 99.6% ± 0.5 (504) |
+| middle | forward | 59.9% ± 4.7 (411) | 78.9% ± 5.6 (204) |
+| middle | sideways | 86.9% ± 3.0 (489) | 97.3% ± 1.6 (372) |
+| attacking | sideways | 74.3% ± 5.1 (284) | 47.8% ± 7.8 (159; 26 m, 77% aerial) |
 
 **Caveats.**
 - 7 matches, 5 of them Düsseldorf's: a description of these games, not a
@@ -76,13 +113,16 @@ By pitch third, where the pass starts, seen from the passing team:
   independent test.
 - Time to pressure behaves almost like distance to the nearest opponent
   here (correlation 0.97).
-- "Backward" in the free attacking-third band (40%) includes switches and
-  cut-backs from the byline, not only safe recycling.
+- Direction is measured from where the ball ended, so a failed pass's
+  direction is towards where it was cut out.
+- Crosses are inferred (sideways, lofted, from the attacking third); DFL's
+  events mark crosses, which would confirm it.
 
 **Reproduce.** `uv run python analysis/pressure_bands.py data/outputs`
 
 **Next.**
-- Per team: does one team compensate more (shorter, more backward) than
-  another under the same pressure?
+- Per team: does one team pass backward more than another under the same
+  pressure?
 - Per position: centre-backs vs midfielders vs forwards.
-- Crosses on their own: the free attacking-third band is mostly them.
+- Crosses on their own, using DFL's cross flag.
+- Defensive-third forward passes under pressure: clearances?

@@ -8,10 +8,14 @@ time_to_pressure_s and p_success) and prints:
   1. ten equal-sized bands of time_to_pressure_s: completion with its 95%
      interval, the model's expectation, median length, % backward, % aerial;
   2. the same by pitch third, seen from the passing team (where the pass
-     starts; thirds of a 105 m pitch, the defensive third nearest its own goal).
+     starts; thirds of a 105 m pitch, the defensive third nearest its own goal);
+  3. the same by pass direction;
+  4. direction x third, pressed (< 1.5 s) vs free (>= 2 s).
 
-Backward = the ball ended more than 2 m nearer the passer's own goal line.
-The 95% interval is the binomial one, from the band size alone.
+Direction, from the ball's start to its end, seen from the passing team:
+forward = within 45 degrees of the line towards the opponent's goal,
+backward = within 45 degrees of the line towards its own goal, sideways =
+the rest. The 95% interval is the binomial one, from the band size alone.
 """
 import sys
 from pathlib import Path
@@ -24,7 +28,10 @@ p = pd.concat([pd.read_parquet(f) for f in sorted(out.glob("*/passes.parquet"))]
 p = p.dropna(subset=["completed", "p_success", "time_to_pressure_s"])
 p["y"] = p["completed"].astype(float)
 towards_goal = np.where(p["team"] == "home", 1, -1)  # home attacks +x in both halves
-p["backward"] = towards_goal * (p["end_x"] - p["start_x"]) < -2
+angle = np.degrees(np.arctan2(np.abs(p["end_y"] - p["start_y"]), towards_goal * (p["end_x"] - p["start_x"])))
+p["direction"] = pd.cut(angle, [0, 45, 135, 180], include_lowest=True, labels=["forward", "sideways", "backward"])
+p["backward"] = p["direction"] == "backward"
+p["forward"] = p["direction"] == "forward"
 p["third"] = pd.cut(towards_goal * p["start_x"], [-99, -17.5, 17.5, 99], labels=["defensive", "middle", "attacking"])
 
 
@@ -33,7 +40,8 @@ def bands(g):
     t = pd.DataFrame({"n": g.size(), "completed_pct": rate * 100,
                       "ci95_pp": 1.96 * np.sqrt(rate * (1 - rate) / g.size()) * 100,
                       "expected_pct": g["p_success"].mean() * 100,
-                      "median_length_m": g["length_m"].median(), "backward_pct": g["backward"].mean() * 100,
+                      "median_length_m": g["length_m"].median(), "forward_pct": g["forward"].mean() * 100,
+                      "backward_pct": g["backward"].mean() * 100,
                       "aerial_pct": g["aerial"].mean().astype(float) * 100,
                       "nearest_opponent_m": g["nearest_opponent_m"].median()})
     t["diff_pp"] = t["completed_pct"] - t["expected_pct"]
@@ -50,3 +58,14 @@ print("\n2. by pitch third (where the pass starts):")
 band = pd.cut(p["time_to_pressure_s"], [0, 1.25, 1.5, 2.0, 99], right=False,
               labels=["<1.25 s", "1.25-1.5 s", "1.5-2 s", ">=2 s"])
 print(bands(p.groupby(["third", band], observed=True)).to_string())
+
+print("\n3. by direction:")
+print(bands(p.groupby(["direction", band], observed=True)).drop(columns=["forward_pct", "backward_pct"]).to_string())
+
+print("\n4. direction x third, pressed (< 1.5 s) vs free (>= 2 s):")
+press = pd.cut(p["time_to_pressure_s"], [0, 1.5, 2.0, 99], right=False, labels=["pressed", "mid", "free"])
+t = bands(p.groupby(["third", "direction", press], observed=True))
+t = t.reset_index()
+t = t[t.iloc[:, 2] != "mid"]
+print(t[["third", "direction", t.columns[2], "n", "completed_pct", "ci95_pp", "expected_pct", "median_length_m",
+         "aerial_pct"]].to_string(index=False))

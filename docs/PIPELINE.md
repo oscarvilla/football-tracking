@@ -668,15 +668,16 @@ Platt curve, before the aerial split.
 
 *1. Does pressure lower success?* Yes, and the model already expects it.
 Expected = mean `p_success` of the current model (ground/aerial curves);
-± is the 95% interval of the completion rate from the band's size alone:
+± is the 95% interval of the completion rate from the band's size alone;
+backward = heading within 45° of the passer's own goal:
 
 | Time to pressure | Passes | Completed | Expected | Difference | Median length | Backward |
 |---|---|---|---|---|---|---|
-| < 1 s | 195 | 73.8% ± 6.2 | 76.6% | −2.8 pp | 9.6 m | 42% |
-| 1–1.25 s | 709 | 79.5% ± 3.0 | 79.3% | +0.3 pp | 12.6 m | 40% |
-| 1.25–1.5 s | 1,333 | 77.4% ± 2.2 | 79.2% | −1.8 pp | 13.8 m | 33% |
-| 1.5–2 s | 1,861 | 77.2% ± 1.9 | 77.5% | −0.3 pp | 16.3 m | 28% |
-| ≥ 2 s | 1,716 | 85.5% ± 1.7 | 83.6% | +1.9 pp | 20.3 m | 22% |
+| < 1 s | 195 | 73.8% ± 6.2 | 76.6% | −2.8 pp | 9.6 m | 32% |
+| 1–1.25 s | 709 | 79.5% ± 3.0 | 79.3% | +0.3 pp | 12.6 m | 27% |
+| 1.25–1.5 s | 1,333 | 77.4% ± 2.2 | 79.2% | −1.8 pp | 13.8 m | 19% |
+| 1.5–2 s | 1,861 | 77.2% ± 1.9 | 77.5% | −0.3 pp | 16.3 m | 13% |
+| ≥ 2 s | 1,716 | 85.5% ± 1.7 | 83.6% | +1.9 pp | 20.3 m | 8% |
 
 Completion is not a smooth function of pressure. Cut into ten equal bands,
 it is flat at 76–78% from 0.65 s to ~2 s and jumps to 84–86% beyond 2 s
@@ -684,9 +685,11 @@ it is flat at 76–78% from 0.65 s to ~2 s and jumps to 84–86% beyond 2 s
 compensate: the more pressed, the shorter and more backward the pass. The
 model's expectation is flat there too, so it sees the compensation. The
 "Difference" column is noise: every value is inside its band's interval.
-By pitch third the pattern splits in two: in the attacking third completion
-*falls* as the passer gets freer, because free attackers cross
-(`docs/INSIGHTS.md`, insight 1; `analysis/pressure_bands.py`).
+Split by direction, more time *does* mean more success (forward passes
+58% → 72%); the pooled curve is flat because pressed players pass backward
+more, and backward passes almost always arrive. By pitch third, in the
+attacking third completion *falls* as the passer gets freer, because free
+attackers cross (`docs/INSIGHTS.md`, insight 1; `analysis/pressure_bands.py`).
 
 The median pass gives the passer 1.6 s. In this data the kinematic
 measure carries the same information as the plain distance (correlation
