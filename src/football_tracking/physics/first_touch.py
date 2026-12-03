@@ -22,7 +22,10 @@ At every step j of the path (time t_j after the kick, every 0.04 s):
    from the passer, who cannot get there until the ball is long past, still
    won a 19 m/s pass 42% of the time; with this one, 8%.
 2. Can the ball be played? Only below REACH_M (2.5 m: a header) and only
-   while it is on the pitch. Once it crosses a line it stays out.
+   while it is in play: from the moment it is on the pitch until it leaves
+   it. A ball that leaves stays out. A ball that starts outside the lines (a
+   throw-in, taken a few centimetres beyond the touchline) is in play once it
+   comes in.
 3. Does someone take it? Players who are there gain control at RATE per
    second each, so the total rate is  RATE * sum_i a_ij  and the chance that
    nobody has controlled the ball before step j is
@@ -76,8 +79,9 @@ def first_touch(path_xy, path_z, t0, players: PlayerBatch, eligible, half_length
     there = jnp.where(ok[None, :], jax.nn.sigmoid(z), 0.0)
 
     inside = (jnp.abs(path_xy[:, 0]) <= half_length) & (jnp.abs(path_xy[:, 1]) <= half_width)
-    in_play = jnp.cumprod(inside.astype(jnp.float32))  # once out, out
-    playable = in_play * (path_z <= reach)
+    entered = jnp.cumsum(inside) > 0                   # has been on the pitch
+    left = jnp.cumsum(entered & ~inside) > 0           # ... and has left it since: out for good
+    playable = (entered & ~left) * (path_z <= reach)
 
     total = there.sum(axis=1)
     hazard = rate * playable * total * STEP_S                     # (steps,)
@@ -100,10 +104,12 @@ def first_touch_reference(path_xy, path_z, t0, players: PlayerBatch, eligible, h
     path_xy, path_z = np.asarray(path_xy, float), np.asarray(path_z, float)
     valid, eligible = np.asarray(players.valid, bool), np.asarray(eligible, bool)
     n = len(valid)
-    p_player, survive, out = np.zeros(n), 1.0, False
+    p_player, survive, entered, out = np.zeros(n), 1.0, False, False
     for j in range(len(path_xy)):
         t = t0 + STEP_S * j
-        out = out or abs(path_xy[j, 0]) > half_length or abs(path_xy[j, 1]) > half_width
+        inside = abs(path_xy[j, 0]) <= half_length and abs(path_xy[j, 1]) <= half_width
+        entered = entered or inside
+        out = out or (entered and not inside)
         there = np.zeros(n)
         for i in range(n):
             if valid[i] and eligible[i]:
@@ -112,7 +118,7 @@ def first_touch_reference(path_xy, path_z, t0, players: PlayerBatch, eligible, h
                                   tau_react=float(np.asarray(players.tau_react)[i]),
                                   team_id=int(np.asarray(players.team_id)[i]), valid=True)
                 there[i] = 1 / (1 + np.exp(-(t - time_to_intercept_reference(path_xy[j], row)) * _PI_OVER_SQRT3 / sigma))
-        playable = 0.0 if (out or path_z[j] > reach) else 1.0
+        playable = 0.0 if (not entered or out or path_z[j] > reach) else 1.0
         hazard = rate * playable * there.sum() * STEP_S
         taken = survive * (1 - np.exp(-hazard))
         if there.sum() > 0:

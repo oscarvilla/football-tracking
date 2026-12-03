@@ -102,6 +102,20 @@ def test_a_ball_over_the_touchline_with_nobody_near_is_nobodys():
     assert float(p_none) > 0.99
 
 
+def test_a_throw_in_from_beyond_the_touchline_is_in_play_once_it_comes_in():
+    """Thrown from 0.4 m outside the touchline (y = 34.4) at 8 m/s towards a
+    teammate 10 m inside: it was never in play before, so it is not out; he
+    takes it. Thrown the other way, it never comes in: nobody's."""
+    players = _players([(0.0, 24.0, 0), (-30.0, 0.0, 1)])
+    both = np.array([True, True])
+    xy, z = ball_path([0.0, 34.4], 0.0, [0.0, -8.0], 0.0, 100)
+    p, p_none = first_touch(np.asarray(xy), np.asarray(z), 0.0, players, both, HALF_L, HALF_W)
+    assert float(p[0]) > 0.95
+    xy, z = ball_path([0.0, 34.4], 0.0, [0.0, 8.0], 0.0, 100)
+    _, p_none = first_touch(np.asarray(xy), np.asarray(z), 0.0, players, both, HALF_L, HALF_W)
+    assert float(p_none) == 1.0
+
+
 def test_a_lofted_ball_flies_over_a_defender():
     """Same horizontal path of a 19 m/s pass to a teammate 30 m away; the
     defender stands under it, 12 m from the passer. On the ground he cuts it
@@ -121,8 +135,9 @@ def test_a_lofted_ball_flies_over_a_defender():
 def test_jax_matches_the_numpy_twin_and_the_batch_matches_single_calls():
     rng = np.random.default_rng(1)
     paths, zs, batches, elig = [], [], [], []
-    for _ in range(3):
-        xy, z = ball_path(rng.uniform(-20, 20, 2).tolist(), 0.0, rng.uniform(-15, 15, 2).tolist(), 3.0, 60)
+    starts = [[-10.0, 5.0], [0.0, 34.4], [52.8, -20.0]]  # inside; beyond a touchline; beyond a goal line
+    for k in range(3):
+        xy, z = ball_path(starts[k], 0.0, rng.uniform(-15, 15, 2).tolist(), 3.0, 60)
         paths.append(np.asarray(xy))
         zs.append(np.asarray(z))
         rows = [(*rng.uniform(-40, 40, 2), int(i >= 3)) for i in range(6)]
