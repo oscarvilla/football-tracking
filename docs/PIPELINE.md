@@ -870,8 +870,10 @@ players' positions and velocities):
 |---|---|
 | **first touch, before the kick** | **0.895** (0.878–0.904 per match) |
 | current model (control where the ball ended: partly sees the outcome) | 0.931 |
-| pass length alone | 0.592 |
-| distance to the nearest opponent alone | 0.580 |
+| pass length alone | 0.636 |
+
+Same 5,793 labelled passes for every score (21 passes touched within 0.16 s
+of the kick have no launch velocity and are left out).
 
 Passes that went out of play get a 36% chance that nobody controls the ball,
 other passes 7%. Next (step 3): calibrate it as a probability, fit or check

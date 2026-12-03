@@ -123,7 +123,7 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
 - **First touch, before the kick** (`first_touch_check.py`, nothing fitted):
   ROC-AUC 0.895 (0.878-0.904 per match) using only the launch and the players
   at the kick, vs 0.931 for control where the ball ended (sees the outcome),
-  0.59 for length alone. Passes that went out: 36% "nobody", others 7%.
+  0.64 for length alone (same 5,793 passes). Passes that went out: 36% "nobody", others 7%.
 - **Event sync on J03WMX / J03WN1:** 96.4% / 95.7% of starts and 94.5% /
   91.7% of receptions within 2 frames on raw DFL events.
 
