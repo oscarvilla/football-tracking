@@ -959,7 +959,7 @@ Fitted on all 7 matches (q is the first-touch score above):
 - lofted: `sigmoid(0.685 · logit(q) + 0.160)`
 
 Held out, the expectation matches completion on ground balls (90.2%
-predicted, 90.2% actual) and lofted ones (51.6% and 51.6%), and within 2.5
+predicted, 90.2% actual) and lofted ones (51.6% and 51.6%), and within 1.6
 points per match. It is too sure at the low end: passes rated 0–30% complete
 25%, those rated 30–50% complete 35% (900 passes together). AUC 0.915 before
 the kick, against 0.933 for `p_success`, which sees where the ball ended. The
