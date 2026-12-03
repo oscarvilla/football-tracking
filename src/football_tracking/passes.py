@@ -18,6 +18,7 @@ Per pass, at the KICK frame:
                    reaction time into account: how long the passer had before
                    someone could get to the ball. An opponent standing right
                    there still needs the reaction time (0.525 s).
+    presser_id     the fastest opponent, the one behind time_to_pressure_s.
     control_at_passer
                    the passing team's pitch control at the ball at the kick:
                    ~1 = the passer stands in his team's space, ~0.5 = the ball
@@ -80,6 +81,21 @@ the launch) and who would control it first along the way
 Unlike p_success it does not look at where the ball ended, so a failed pass
 is not judged at the spot where it was cut out.
 
+Descriptive context (in no model; for splits, controls and visualisations):
+
+    direction      forward / sideways / backward from the launch velocity,
+                   seen from the passing team (``pass_direction``)
+    third          defensive / middle / attacking third where the pass
+                   starts, seen from the passing team (``pitch_third``)
+    opponents_nearby, opponents_nearby_ahead, opponents_nearby_behind
+                   opponents within ``NEARBY_RADIUS_M`` (5 m) of the passer
+                   at the kick, and how many are nearer the goal he attacks
+                   or nearer his own
+    opponents_reaching_path
+                   the traffic in the pass lane: opponents who could reach
+                   the predicted path in time, before the likely receiver
+                   can (``first_touch_at_kick``)
+
 Pressure is reported but not in p_success: on top of the aerial curves it
 improved held-out log loss by only 0.3%. A pressed passer mostly chooses
 shorter passes into contested space, and control_at_target already sees that.
@@ -101,12 +117,13 @@ import pandas as pd
 from football_tracking.config import (
     AERIAL_HEIGHT_M,
     FIRST_TOUCH_RATE,
+    NEARBY_RADIUS_M,
     PASS_CALIBRATION,
     PASS_KICK_CALIBRATION,
     PRESSURE_RADIUS_M,
 )
 from football_tracking.physics.ball import STEP_S, ball_paths
-from football_tracking.physics.first_touch import REACH_M, SIGMA_ARRIVAL_S, first_touches
+from football_tracking.physics.first_touch import REACH_M, SIGMA_ARRIVAL_S, first_touches, playable
 from football_tracking.physics.kinematics import time_to_intercept
 from football_tracking.physics.pitch_control import control_at_point
 from football_tracking.space_control import TEAM_ID, player_batches, slot_player_ids
@@ -117,6 +134,8 @@ LAUNCH_SEARCH_FRAMES = 3  # the kick is looked for within +-3 frames of the sync
 LAUNCH_WINDOW_FRAMES = 6  # launch velocity: straight-line fit over the next 6 frames (0.24 s)
 IN_FLIGHT_VZ = 0.5  # m/s: a launch rising faster than this is in flight, otherwise along the ground
 PATH_HORIZON_S = 5.0  # the untouched ball is followed for 5 s (99% of completed passes arrive sooner)
+DIRECTIONS = ["forward", "sideways", "backward"]
+THIRDS = ["defensive", "middle", "attacking"]
 
 
 @jax.jit
@@ -129,6 +148,34 @@ def _control_at(points, batch):
 def _tti_to(points, batch):
     """(n, slots): every player slot's time to intercept points[i], in the frame of batch[i]."""
     return jax.vmap(lambda q, b: jax.vmap(time_to_intercept, in_axes=(None, 0))(q, b))(points, batch)
+
+
+@jax.jit
+def _tti_along(paths, batch):
+    """(n, steps, slots): every player slot's time to intercept each point of pass i's path, in the frame of batch[i]."""
+    return jax.vmap(lambda path, b: jax.vmap(lambda q: jax.vmap(time_to_intercept, in_axes=(None, 0))(q, b))(path))(
+        paths, batch)
+
+
+def pass_direction(team, dx, dy) -> pd.Categorical:
+    """forward / sideways / backward, seen from the passing team (home attacks
+    +x in both halves): forward = within 45 degrees of the direction of the
+    opponent's goal, backward = within 45 degrees of its own goal, sideways =
+    the rest. Missing where (dx, dy) is missing or zero."""
+    towards = np.where(np.asarray(team) == "home", 1.0, -1.0)
+    dx, dy = np.asarray(dx, dtype=float), np.asarray(dy, dtype=float)
+    angle = np.degrees(np.arctan2(np.abs(dy), towards * dx))
+    angle[(dx == 0) & (dy == 0)] = np.nan
+    return pd.cut(angle, [0, 45, 135, 180], include_lowest=True, labels=DIRECTIONS)
+
+
+def pitch_third(team, x, pitch_length: float) -> pd.Categorical:
+    """defensive / middle / attacking third of the pitch length at ``x``, seen
+    from the team (defensive = nearest its own goal). A point on a third line
+    goes to the third nearer the team's own goal."""
+    towards = np.where(np.asarray(team) == "home", 1.0, -1.0)
+    edge = pitch_length / 6
+    return pd.cut(towards * np.asarray(x, dtype=float), [-np.inf, -edge, edge, np.inf], labels=THIRDS)
 
 
 def calibrate(control, slope: float, shift: float):
@@ -309,6 +356,13 @@ def first_touch_at_kick(passes: pd.DataFrame, frames: pd.DataFrame, positions: p
     p_likely_receiver   his chance to be first
     predicted_peak_z_m  the highest point of the predicted path (m): lofted
                         above AERIAL_HEIGHT_M, known at the kick
+    opponents_reaching_path
+                        descriptive: opponents who could get to the ball's
+                        path no later than the ball, at a point where it can
+                        be played, before the likely receiver can get to it
+                        (expected arrival times, no spread). The pass lane's
+                        traffic. Without a likely receiver, along the whole
+                        path.
 
     The control rate is the pass model's (config.FIRST_TOUCH_RATE, 9 /s);
     the arrival spread and the reach are Spearman's.
@@ -316,7 +370,8 @@ def first_touch_at_kick(passes: pd.DataFrame, frames: pd.DataFrame, positions: p
     NaN (None for the receiver) where the launch velocity is NaN.
     """
     out = pd.DataFrame({"p_teammate_first": np.nan, "p_opponent_first": np.nan, "p_nobody": np.nan,
-                        "likely_receiver_id": None, "p_likely_receiver": np.nan, "predicted_peak_z_m": np.nan},
+                        "likely_receiver_id": None, "p_likely_receiver": np.nan, "predicted_peak_z_m": np.nan,
+                        "opponents_reaching_path": np.nan},
                        index=passes.index)
     start = path_start(passes, frames)
     ok = start["t0_s"].notna().to_numpy()
@@ -346,6 +401,17 @@ def first_touch_at_kick(passes: pd.DataFrame, frames: pd.DataFrame, positions: p
     out.loc[ok, "likely_receiver_id"] = np.where(has, ids[rows, best], None)
     out.loc[ok, "p_likely_receiver"] = np.where(has, p_player[rows, best], np.nan)
     out.loc[ok, "predicted_peak_z_m"] = np.asarray(path_z, dtype=float).max(axis=1)
+
+    # who could be at the ball, on time, where it can be played: (passes, steps, slots)
+    t = st["t0_s"].to_numpy()[:, None] + STEP_S * np.arange(path_z.shape[1])
+    can = np.asarray(_tti_along(path_xy, batch)) <= t[:, :, None]
+    can &= np.asarray(playable(path_xy, path_z, half_length, half_width, reach), dtype=bool)[:, :, None]
+    receiver_there = can[rows, :, best] & has[:, None]                     # (passes, steps)
+    until = np.where(receiver_there.any(axis=1), receiver_there.argmax(axis=1), can.shape[1] - 1)
+    before = np.arange(can.shape[1])[None, :] <= until[:, None]
+    opponent = ~mine & np.asarray(batch.valid)
+    out.loc[ok, "opponents_reaching_path"] = ((can & before[:, :, None]).any(axis=1) & opponent).sum(axis=1)
+    out["opponents_reaching_path"] = out["opponents_reaching_path"].astype("Int64")
     return out
 
 
@@ -381,11 +447,16 @@ def passing_team_control(passes: pd.DataFrame, positions: pd.DataFrame,
     return out
 
 
-def time_to_pressure(passes: pd.DataFrame, positions: pd.DataFrame, frame_col: str = "kick_frame_id",
-                     x_col: str = "start_x", y_col: str = "start_y") -> np.ndarray:
-    """Seconds the fastest opponent needs to reach (x_col, y_col) at ``frame_col``.
-    NaN where the frame or point is missing or no opponent is tracked."""
-    out = np.full(len(passes), np.nan)
+def fastest_opponent(passes: pd.DataFrame, positions: pd.DataFrame, frame_col: str = "kick_frame_id",
+                     x_col: str = "start_x", y_col: str = "start_y") -> pd.DataFrame:
+    """The opponent who would reach (x_col, y_col) first, at ``frame_col``.
+
+    time_to_pressure_s   his time to intercept that point (s)
+    presser_id           who he is: the presser, for "who presses" questions
+                         (his role, his team's pressing height)
+    NaN / None where the frame or point is missing or no opponent is tracked.
+    """
+    out = pd.DataFrame({"time_to_pressure_s": np.nan, "presser_id": None}, index=passes.index)
     ok = passes[[frame_col, x_col, y_col]].notna().all(axis=1).to_numpy()
     if not ok.any():
         return out
@@ -395,14 +466,28 @@ def time_to_pressure(passes: pd.DataFrame, positions: pd.DataFrame, frame_col: s
     tti = np.asarray(_tti_to(sub[[x_col, y_col]].to_numpy(dtype=np.float32), batch), dtype=float)
     opponent = np.where(sub["team"].to_numpy() == "home", 1, 0)[:, None]
     is_opp = np.asarray(batch.valid) & (np.asarray(batch.team_id) == opponent)
-    t = np.where(is_opp, tti, np.inf).min(axis=1)
-    out[ok] = np.where(np.isfinite(t), t, np.nan)
+    tti = np.where(is_opp, tti, np.inf)
+    first = tti.argmin(axis=1)
+    t = tti[np.arange(len(sub)), first]
+    found = np.isfinite(t)
+    out.loc[ok, "time_to_pressure_s"] = np.where(found, t, np.nan)
+    out.loc[ok, "presser_id"] = np.where(found, slot_player_ids(positions, keys)[np.arange(len(sub)), first], None)
     return out
 
 
+def time_to_pressure(passes: pd.DataFrame, positions: pd.DataFrame, frame_col: str = "kick_frame_id",
+                     x_col: str = "start_x", y_col: str = "start_y") -> np.ndarray:
+    """Seconds the fastest opponent needs to reach (x_col, y_col) at ``frame_col``
+    (``fastest_opponent``). NaN where the frame or point is missing or no opponent is tracked."""
+    return fastest_opponent(passes, positions, frame_col, x_col, y_col)["time_to_pressure_s"].to_numpy(dtype=float)
+
+
 def pressure_on_passer(passes: pd.DataFrame, positions: pd.DataFrame, frame_col: str = "kick_frame_id",
-                       radius_m: float = PRESSURE_RADIUS_M) -> pd.DataFrame:
-    """Per pass: distance to the nearest opponent and opponents within ``radius_m``, at ``frame_col``."""
+                       radius_m: float = PRESSURE_RADIUS_M, nearby_m: float = NEARBY_RADIUS_M) -> pd.DataFrame:
+    """Per pass, at ``frame_col``: distance to the nearest opponent, opponents
+    within ``radius_m``, and, descriptive, opponents within ``nearby_m``:
+    all of them, those ahead of the passer (nearer the goal he attacks) and
+    those behind him (nearer his own goal). One level with him is neither."""
     k = passes[["event_id", "period_id", frame_col, "player_id", "team"]].dropna(subset=[frame_col])
     k = k.astype({frame_col: int}).rename(columns={"player_id": "passer_id", "team": "passing_team"})
     at = positions[["period_id", "frame_id", "player_id", "team", "x", "y"]]
@@ -410,8 +495,13 @@ def pressure_on_passer(passes: pd.DataFrame, positions: pd.DataFrame, frame_col:
     passer = m[m["player_id"] == m["passer_id"]].set_index("event_id")[["x", "y"]]
     opp = m[m["team"] != m["passing_team"]].merge(passer.add_suffix("_passer"), left_on="event_id", right_index=True)
     opp["dist"] = np.hypot(opp["x"] - opp["x_passer"], opp["y"] - opp["y_passer"])
-    g = opp.groupby("event_id")["dist"]
-    return pd.DataFrame({"nearest_opponent_m": g.min(), "opponents_within_radius": g.apply(lambda d: int((d <= radius_m).sum()))})
+    ahead = np.where(opp["passing_team"] == "home", 1.0, -1.0) * (opp["x"] - opp["x_passer"])
+    near = opp["dist"] <= nearby_m
+    g = opp.assign(within=opp["dist"] <= radius_m, near=near, near_ahead=near & (ahead > 0),
+                   near_behind=near & (ahead < 0)).groupby("event_id")
+    return pd.DataFrame({"nearest_opponent_m": g["dist"].min(), "opponents_within_radius": g["within"].sum(),
+                         "opponents_nearby": g["near"].sum(), "opponents_nearby_ahead": g["near_ahead"].sum(),
+                         "opponents_nearby_behind": g["near_behind"].sum()})
 
 
 def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataFrame,
@@ -444,7 +534,7 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
 
     p = p.join(pressure_on_passer(p, positions), on="event_id")
     p["under_pressure"] = p["nearest_opponent_m"] <= PRESSURE_RADIUS_M
-    p["time_to_pressure_s"] = time_to_pressure(p, positions)
+    p = p.join(fastest_opponent(p, positions))
     p["control_at_passer"] = passing_team_control(p, positions, "kick_frame_id", "start_x", "start_y")
     p["control_at_target"] = passing_team_control(p, positions, "kick_frame_id", "end_x", "end_y")
     peak = peak_ball_height(p, frames)
@@ -455,15 +545,18 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
     p = p.join(first_touch_at_kick(p, frames, positions, pitch_length / 2, pitch_width / 2))
     p["p_success_kick"] = pass_probability_at_kick(p["p_teammate_first"], p["p_opponent_first"],
                                                    p["predicted_peak_z_m"])
+    p["direction"] = pass_direction(p["team"], p["launch_vx"], p["launch_vy"])
+    p["third"] = pitch_third(p["team"], p["start_x"], pitch_length)
 
     cols = ["match_id", "event_id", "period_id", "team", "player_id", "receiver_player_id", "spadl_type",
             "result", "completed", "kick_frame_id", "receive_frame_id", "start_x", "start_y", "end_x", "end_y",
-            "length_m", "duration_s", "peak_ball_z_m", "aerial", "launch_frame_id", "launch_vx", "launch_vy",
-            "launch_vz", "launch_speed_ms", "launch_elevation_deg",
-            "nearest_opponent_m", "opponents_within_radius", "under_pressure",
-            "time_to_pressure_s", "control_at_passer", "control_at_target", "p_success",
+            "length_m", "duration_s", "third", "peak_ball_z_m", "aerial", "launch_frame_id", "launch_vx", "launch_vy",
+            "launch_vz", "launch_speed_ms", "launch_elevation_deg", "direction",
+            "nearest_opponent_m", "opponents_within_radius", "under_pressure", "opponents_nearby",
+            "opponents_nearby_ahead", "opponents_nearby_behind", "time_to_pressure_s", "presser_id",
+            "control_at_passer", "control_at_target", "p_success",
             "p_teammate_first", "p_opponent_first", "p_nobody", "likely_receiver_id", "p_likely_receiver",
-            "predicted_peak_z_m", "p_success_kick"]
+            "predicted_peak_z_m", "p_success_kick", "opponents_reaching_path"]
     return p[cols].sort_values(["period_id", "kick_frame_id"], ignore_index=True)
 
 

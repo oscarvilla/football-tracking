@@ -63,6 +63,16 @@ REACH_M = 2.5
 """Highest ball a player can play (m): a header."""
 
 
+def playable(path_xy, path_z, half_length, half_width, reach: float = REACH_M):
+    """(n_steps,) 1.0 where the ball can be played: in play (from when it is on
+    the pitch until it leaves it) and no higher than ``reach``. Works on one
+    path or, with a leading axis, on many."""
+    inside = (jnp.abs(path_xy[..., 0]) <= half_length) & (jnp.abs(path_xy[..., 1]) <= half_width)
+    entered = jnp.cumsum(inside, axis=-1) > 0                  # has been on the pitch
+    left = jnp.cumsum(entered & ~inside, axis=-1) > 0          # ... and has left it since: out for good
+    return (entered & ~left) * (path_z <= reach)
+
+
 def first_touch(path_xy, path_z, t0, players: PlayerBatch, eligible, half_length, half_width,
                 sigma: float = SIGMA_ARRIVAL_S, rate: float = RATE, reach: float = REACH_M):
     """(p_player (n_players,), p_none) for one ball path.
@@ -78,13 +88,8 @@ def first_touch(path_xy, path_z, t0, players: PlayerBatch, eligible, half_length
     z = jnp.where(ok[None, :], (t[:, None] - tti) * _PI_OVER_SQRT3 / sigma, -50.0)
     there = jnp.where(ok[None, :], jax.nn.sigmoid(z), 0.0)
 
-    inside = (jnp.abs(path_xy[:, 0]) <= half_length) & (jnp.abs(path_xy[:, 1]) <= half_width)
-    entered = jnp.cumsum(inside) > 0                   # has been on the pitch
-    left = jnp.cumsum(entered & ~inside) > 0           # ... and has left it since: out for good
-    playable = (entered & ~left) * (path_z <= reach)
-
     total = there.sum(axis=1)
-    hazard = rate * playable * total * STEP_S                     # (steps,)
+    hazard = rate * playable(path_xy, path_z, half_length, half_width, reach) * total * STEP_S  # (steps,)
     survive = jnp.exp(-jnp.concatenate([jnp.zeros(1), jnp.cumsum(hazard)[:-1]]))
     taken = survive * (1.0 - jnp.exp(-hazard))                    # P(first control in step j)
     share = there / jnp.where(total > 0, total, 1.0)[:, None]

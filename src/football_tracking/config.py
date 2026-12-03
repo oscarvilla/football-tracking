@@ -67,6 +67,12 @@ PITCH_CONTROL_EVERY_S = 1.0
 # about one stride, so the opponent can reach the ball before or during the kick.
 PRESSURE_RADIUS_M = 3.0
 
+# Passes (passes.py), descriptive only: opponents within this distance of the
+# passer at the kick, and how many of them are ahead of him (nearer the goal
+# he attacks) or behind him. A convention: the players who can step into
+# him or his first pass within about a second.
+NEARBY_RADIUS_M = 5.0
+
 # Pass probability (passes.py): p_success = sigmoid(slope * logit(p) + shift),
 # with p = the passing team's pitch control at the target at the synced kick,
 # and one (slope, shift) for ground passes and one for aerial passes (the ball

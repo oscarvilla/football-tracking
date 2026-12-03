@@ -537,6 +537,29 @@ Per pass (`passes.parquet`, one row per synced DFL `PASS` event):
     reaction time, so that is the floor.
   - `control_at_passer`: the passing team's pitch control where the ball
     is. ~1: the passer is in his team's space; ~0.5: contested.
+  - `presser_id`: the fastest opponent, the one behind `time_to_pressure_s`.
+    It is there for "who presses" questions: his role, his team's pressing
+    height.
+- **Descriptive context** (step 4 of the trajectory model; in no model, for
+  splits, controls and visualisations):
+  - `direction`: forward / sideways / backward from the launch velocity,
+    seen from the passing team: within 45° of the line to the opponent's
+    goal, within 45° of the line to its own goal, the rest. Known at the
+    kick; it agrees with the direction to where the ball ended on 95.8% of
+    passes (the analyses in `INSIGHTS.md` use the latter). Missing for the
+    1.5% of passes with no launch velocity.
+  - `third`: defensive / middle / attacking third where the pass starts,
+    seen from the passing team.
+  - `opponents_nearby`, `opponents_nearby_ahead`, `opponents_nearby_behind`:
+    opponents within 5 m of the passer (`config.NEARBY_RADIUS_M`), and how
+    many of them are nearer the goal he attacks or nearer his own. Ahead
+    and behind are seen from the pitch, not from the pass: combine with
+    `direction` for "in the way of the pass".
+  - `opponents_reaching_path`: the traffic in the pass lane. Opponents who
+    could get to the predicted path no later than the ball, where it can be
+    played, before the likely receiver can get to it (expected arrival
+    times, no spread). The lane is the pass's own, so it already follows
+    the pass's direction.
 - **Pass probability:** `control_at_target` is the passing team's pitch
   control at the kick frame, at the point where the ball was received or won.
   It is the same physics model as space control: "if the ball goes there,
@@ -995,6 +1018,28 @@ kick (predicted peak above 2 m) agrees with the measured height on 97.6% of
 passes. The pass summaries gain `expected_kick_pct` and
 `above_expected_kick_pp`: completion against the passes as struck.
 
+*Descriptive counts* (step 4; listed under Passes above). On all 7 matches,
+labelled passes:
+
+| Opponents in the lane (`opponents_reaching_path`) | Passes | Completed | `p_success_kick` |
+|---|---|---|---|
+| 0 | 4,006 | 91.3% | 90.8% |
+| 1 | 806 | 60.4% | 60.4% |
+| 2 | 405 | 55.8% | 58.1% |
+| 3+ | 576 | 54.7% | 56.4% |
+
+One opponent able to cut the pass out is the big step; more add little. The
+at-kick model follows it, as it should: it is built from the same race.
+Opponents within 5 m of the passer: none on 38% of passes (85.2% completed),
+one on 45% (76.9%), three or more on 3% (64.5%, against 69.5% expected,
+± 7: within the noise). On average 0.82 opponents are within 5 m, 0.59 ahead
+of the passer and 0.23 behind.
+
+How hard opponents press may depend on the pass direction (forwards ease
+off when the ball goes back), on who presses (some forwards are pressing
+specialists), and on the team's block (low, middle, high). None of that is
+in a model: `direction`, `third` and `presser_id` are there to split by it.
+
 J03WPY:
 
 | team | passes | completion | expected | above expected | under pressure | above expected, pressed | aerial |
@@ -1122,6 +1167,10 @@ Numbers are from J03WPY.
 | | | `launch_speed_ms`, `launch_elevation_deg` | How the ball left the foot: mean horizontal speed over the first 0.24 s, and angle above the ground. Median 14.8 m/s and 1° on the ground, 17.2 m/s and 23° lofted |
 | | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = that, calibrated as a pass probability (one curve for ground, one for aerial passes; fitted on 7 matches) |
 | | | `p_teammate_first`, `p_opponent_first`, `p_nobody` | From what is known when the ball is struck: chance that a teammate, an opponent or nobody controls it first (physics ball path + first touch). Add up to 1 |
+| | | `direction`, `third` | Pass direction at the launch (forward / sideways / backward, 45°) and the third where it starts, seen from the passing team |
+| | | `opponents_nearby`, `_ahead`, `_behind` | Opponents within 5 m of the passer at the kick; ahead = nearer the goal he attacks. Mean 0.82 (0.59 ahead, 0.23 behind) |
+| | | `presser_id` | The fastest opponent to the ball at the kick (the one behind `time_to_pressure_s`) |
+| | | `opponents_reaching_path` | Opponents who could reach the predicted path, where it is playable, before the likely receiver can: the traffic in the lane. 0 on 68% of passes (91% completed), 1 on 14% (60%) |
 | | | `p_success_kick`, `predicted_peak_z_m` | The pass probability judged at the kick, never at where the ball ended (one curve for ground, one for lofted balls, lofted = predicted peak above 2 m). ROC-AUC 0.915 against 0.937 for `p_success` |
 | | | `likely_receiver_id`, `p_likely_receiver` | The teammate most likely to get the ball first: for a failed pass, whom it was probably meant for. Right on 91.5% of completed passes |
 | `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
@@ -1175,6 +1224,8 @@ own goal.
 | First touch: passer | Excluded from taking his own pass | A slow ball could be "caught up" by the passer | `test_the_passer_is_left_out_when_not_eligible` |
 | First touch: control rate | 9 per second in the pass model, not Spearman's 4.3 (the physics default stays his) | At the slower rate the ball slips past players already there | `analysis/pass_model_kick.py`: held-out log loss −1.9%, AUC 0.906 vs 0.898, 6 of 7 matches; flat between 9 and 13 /s |
 | Pass at the kick: physics | Kept over a plain before-the-kick baseline | Where the other players are and how fast they can get there is what the baseline lacks | Same script: log loss −15.3%, AUC 0.906 vs 0.847, 7 of 7 matches |
+| Descriptive: direction at the launch | `direction` from the launch velocity, not from where the ball ended | Known at the kick; the end of a failed pass is where it was cut out | Agrees with the end direction on 95.8% of passes |
+| Descriptive: the lane | Opponents reaching the path before the likely receiver can, expected arrival times | Beyond the receiver, anyone can reach a ball that stops; counting them would measure the pitch, not the lane | `test_opponents_reaching_the_path_before_the_receiver`: the opponent beyond the receiver is not counted |
 | Pass at the kick: no direction term | Forward / sideways / backward not added to the model | Pressers easing off backward passes shows as ~2 points, but the gain is negligible | `analysis/pass_model_kick.py`: log loss −0.1%, AUC 0.914 vs 0.915, 5 of 7 matches |
 | Pass at the kick: lofted curve | A second, flatter calibration curve when the path's predicted peak is above 2 m | A ball that comes down in a duel is harder than the race to it says | Same script: log loss −5.3%, AUC 0.915 vs 0.906, 7 of 7 matches |
 | First touch: in play | Playable from when the ball is on the pitch until it leaves; a ball starting outside is in play once it comes in | Throw-ins start a few cm beyond the touchline | Passes nobody could reach: 25 → 9 (18 throw-ins were "out" from the start) |

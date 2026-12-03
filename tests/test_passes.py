@@ -25,6 +25,20 @@ def test_pressure_is_the_nearest_opponent_and_the_count_within_the_radius():
     assert got["opponents_within_radius"] == 1
 
 
+def test_nearby_opponents_are_counted_ahead_of_and_behind_the_passer():
+    """Passer H1 at the origin. Within 5 m: A1 3 m ahead (towards x > 0, the
+    goal home attacks), A2 4 m behind, A3 at (2, 4), 4.5 m away and ahead;
+    A4 is 6 m away. Home passing: 3 nearby, 2 ahead, 1 behind. The same
+    scene with an away passer (who attacks x < 0): 1 ahead, 2 behind."""
+    opponents = [("A1", 3, 0), ("A2", -4, 0), ("A3", 2, 4), ("A4", 6, 0)]
+    home = _positions(5, [("H1", "home", 0, 0)] + [(p, "away", x, y) for p, x, y in opponents])
+    away = _positions(5, [("H1", "away", 0, 0)] + [(p, "home", x, y) for p, x, y in opponents])
+    for pos, team, want in ((home, "home", [3, 2, 1]), (away, "away", [3, 1, 2])):
+        one = pd.DataFrame({"event_id": ["e"], "period_id": [1], "kick_frame_id": [5], "player_id": ["H1"], "team": [team]})
+        got = passes.pressure_on_passer(one, pos).loc["e"]
+        assert got[["opponents_nearby", "opponents_nearby_ahead", "opponents_nearby_behind"]].tolist() == want
+
+
 def test_time_to_pressure_takes_the_opponents_running_into_account():
     """Ball at the origin. A1 stands 10 m away; A2 is 10 m away but running
     away at 4 m/s; teammate H2 is on the ball. A1's time is the hand-computed
@@ -43,11 +57,13 @@ def test_time_to_pressure_takes_the_opponents_running_into_account():
         return 0.525 + tau_a + (d - d_acc) / 8.35
 
     assert passes.time_to_pressure(one, pos)[0] == pytest.approx(tti(10.0), abs=1e-3)
+    assert passes.fastest_opponent(one, pos)["presser_id"].iloc[0] == "A1"
     assert tti(10.0) == pytest.approx(2.60, abs=0.01)
     only_a2 = pos[pos["player_id"] != "A1"]
     assert passes.time_to_pressure(one, only_a2)[0] == pytest.approx(tti(10.0 + 4.0 * 0.525), abs=1e-3)
     # From the away side the "opponent" is H2, standing on the ball: reaction time only.
     assert passes.time_to_pressure(one.assign(team="away"), pos)[0] == pytest.approx(0.525, abs=1e-3)
+    assert passes.fastest_opponent(one.assign(team="away"), pos)["presser_id"].iloc[0] == "H2"
 
 
 def test_control_at_a_point_halfway_between_two_players_is_one_half_for_either_team():
@@ -292,3 +308,32 @@ def test_the_predicted_path_peaks_where_the_launch_says():
     assert 6.0 ** 2 / (2 * 9.81) == pytest.approx(1.835, abs=1e-3)
     assert got["predicted_peak_z_m"] == pytest.approx(6.0 ** 2 / (2 * 9.81), abs=1e-3)
     assert got["likely_receiver_id"] == "H2"
+
+
+def test_pass_direction_and_third_are_seen_from_the_passing_team():
+    """Home attacks +x, away attacks -x. A ball still at the kick has no direction.
+    Thirds of a 105 m pitch: the lines at x = -17.5 and +17.5."""
+    got = passes.pass_direction(["home", "home", "home", "away", "home", "away"],
+                                [10, 0, -10, 10, 0, -5], [0, 10, 1, 0, 0, 5])
+    assert list(got[:4]) == ["forward", "sideways", "backward", "backward"]
+    assert pd.isna(got[4])
+    assert got[5] == "forward"  # exactly 45 degrees from the goal direction: forward
+    third = passes.pitch_third(["home", "home", "away", "away"], [-30, 0, -30, 17.5], 105.0)
+    assert list(third) == ["defensive", "middle", "attacking", "defensive"]
+
+
+def test_opponents_reaching_the_path_before_the_receiver():
+    """A 19 m/s ground pass along y = 0 to H2, 30 m away. A1 stands on the
+    line at 25 m: he gets there first. A2 is 4 m off the line 3 m from the
+    passer: the ball is past before he can move. A3 is 10 m behind the
+    passer. A4 is beyond the receiver at 45 m: he could reach the ball, but
+    only after H2 has met it. One opponent in the lane."""
+    frames = _rolling_ball(19.0)
+    pos = _positions(100, [("H1", "home", -1, 0), ("H2", "home", 30, 0), ("A1", "away", 25, 0.5),
+                           ("A2", "away", 3, 4), ("A3", "away", -10, 0), ("A4", "away", 45, 0)])
+    got = passes.first_touch_at_kick(_struck(frames, "home", "H1"), frames, pos, 52.5, 34.0).iloc[0]
+    assert got["likely_receiver_id"] == "H2"
+    assert got["opponents_reaching_path"] == 1
+    without_a1 = pos[pos["player_id"] != "A1"]
+    assert passes.first_touch_at_kick(_struck(frames, "home", "H1"), frames, without_a1,
+                                      52.5, 34.0).iloc[0]["opponents_reaching_path"] == 0

@@ -221,3 +221,11 @@ Pressed defenders (all four defensive roles) by teammates behind the ball:
 - Judge the same passes at the kick (step 3 of the trajectory model), not
   where they ended.
 - Per team: do some teams leave their defenders without a way back?
+- Pressing (the owner's questions), now possible with `presser_id`,
+  `third` and `direction` in `passes.parquet` once the matches are rerun:
+  does the press ease off when the ball goes backward (pressers are
+  often forwards)? Who presses, by role and by player (some forwards are
+  pressing specialists)? Where does each team press: a low, middle or high
+  block, from the third where its opponents are pressed? Held out, the
+  at-kick model completes 1.5 points more backward passes and 2 fewer
+  forward ones than it expects: a first hint.
