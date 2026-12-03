@@ -3,7 +3,8 @@
 Provenance: copied from the owner's KineticPitch-JAX project
 (~/Documents/pitch_control, commit dc06e0b). The code is unchanged; only the
 imports and docstrings were adapted so this repo stands on its own. Its tests
-are in tests/physics/. Exception: ball.py was written for this repo.
+are in tests/physics/. Exceptions: ball.py and first_touch.py were written
+for this repo.
 
 Reading order:
     types.py          PlayerBatch, PitchGrid... (struct-of-arrays)
@@ -14,6 +15,7 @@ Reading order:
     recalibration.py  pass-success correction (NOT for space control)
     defaults.py       the player kinematics used when we have no per-player fit
     ball.py           where an untouched ball goes (drag, skid, roll, gravity)
+    first_touch.py    who reaches a moving ball first along its path
 
 Why JAX? Each function is written for ONE player and ONE point. `jax.vmap`
 lifts it to all players x all grid points, and `jax.jit` compiles the result.

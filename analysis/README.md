@@ -36,6 +36,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `pressure_bands.py` | Completion vs time on the ball, in ten equal bands and by pitch third (`docs/INSIGHTS.md`, insight 1) | `data/outputs/` with `passes.parquet` per match |
 | `ball_flight.py` | How does the ball travel? Launch speed and angle, deceleration vs speed on the ground and in the air, gravity check | `data/processed/` + `data/outputs/` |
 | `ball_path_laws.py` | Which law best predicts where an untouched ball goes? None, exponential, measured table, physics, and the `physics/ball.py` module | `data/processed/` + `data/outputs/` |
+| `first_touch_check.py` | First check of the before-the-kick pass model (ball path + first touch) on real passes, before calibration | `data/processed/` + `data/outputs/`, all 7 matches |
 | `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
 Example:
@@ -119,6 +120,10 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
   0.2 m at 0.5 s, 0.7-0.9 m at 1 s, 2.4-2.9 m at 2 s; lowest in 7 of 7 matches
   (constant velocity: 3 m at 1 s). Over-predicts slow rolling balls after 2 s.
   physics/ball.py reproduces it within 0.03 m.
+- **First touch, before the kick** (`first_touch_check.py`, nothing fitted):
+  ROC-AUC 0.895 (0.878-0.904 per match) using only the launch and the players
+  at the kick, vs 0.931 for control where the ball ended (sees the outcome),
+  0.59 for length alone. Passes that went out: 36% "nobody", others 7%.
 - **Event sync on J03WMX / J03WN1:** 96.4% / 95.7% of starts and 94.5% /
   91.7% of receptions within 2 frames on raw DFL events.
 

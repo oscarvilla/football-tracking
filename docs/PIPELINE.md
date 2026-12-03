@@ -824,7 +824,58 @@ ball thrown up at 9.81 m/s lands after 2 s; in the air only drag acts
 (`x = ln(1 + c·v₀·t)/c`). Run against the tracking, the module reproduces
 the law's accuracy within 0.03 m.
 
-Next (step 2b): along that path, who reaches the ball first?
+*Who reaches the ball first along its path?* (`physics/first_touch.py`,
+step 2b). Pitch control asks who reaches a fixed point first; a pass is a
+ball that moves, and it can be cut out anywhere along the way or run out of
+play. Following Spearman's physics-based pass model, at every 0.04 s of the
+path:
+
+1. **Who could be there?** Each player's time to intercept the ball's
+   position becomes a probability of being there by then (a logistic curve).
+2. **Can it be played?** Only below 2.5 m (a header) and only on the pitch;
+   once the ball crosses a line it stays out.
+3. **Does someone take it?** Players who are there gain control at 4.3 per
+   second each; within a step the ball goes to each in proportion to his
+   chance of being there.
+
+Output: each player's chance to be first to control the ball, and the chance
+that nobody does. The passer is excluded.
+
+Your pass cone needs no extra rule: it comes out of the timing. A 19 m/s
+ground pass to a teammate 30 m away, with one defender always 4 m off the
+line:
+
+| Defender's distance from the passer | 3 m | 6 m | 10 m | 15 m | 20 m | 25 m |
+|---|---|---|---|---|---|---|
+| His chance to win the ball | 1% | 2% | 8% | 38% | 73% | 68% |
+
+(At 25 m he competes with the receiver.) A lofted ball over a defender
+standing under its path drops his chance from 38% to 5%.
+
+*Spread of arrival times, a convention that matters.* In Spearman's model,
+as in Laurie Shaw's open Friends-of-Tracking code, 0.45 s is the standard
+deviation of a player's arrival time, so the logistic's scale is
+0.45·√3/π = 0.25 s. The copied pitch control uses 0.45 s as the scale itself,
+a curve 1.8× wider. That is harmless there, where only the gaps between
+players matter. Along a path the tails add up: with the wide curve, the
+defender 10 m from the passer, who cannot reach the line until the ball is
+long gone, still won 42% instead of 8%. `first_touch` uses Spearman's
+convention; pitch control is unchanged.
+
+*First check on real passes* (`analysis/first_touch_check.py`, all 7
+matches, nothing fitted yet). Using only what is known at the kick (launch,
+players' positions and velocities):
+
+| Score for completed vs intercepted (ROC-AUC) | |
+|---|---|
+| **first touch, before the kick** | **0.895** (0.878–0.904 per match) |
+| current model (control where the ball ended: partly sees the outcome) | 0.931 |
+| pass length alone | 0.592 |
+| distance to the nearest opponent alone | 0.580 |
+
+Passes that went out of play get a 36% chance that nobody controls the ball,
+other passes 7%. Next (step 3): calibrate it as a probability, fit or check
+the control rate and reach, and validate match by match.
 
 J03WPY:
 
@@ -998,6 +1049,8 @@ own goal.
 | Passes: aerial curve | Separate calibration for lofted passes (ball > 2 m) | A lofted ball lands in a duel, which the race-to-the-spot model can't see | `analysis/pass_pressure.py`: log loss 0.269 vs 0.277, AUC 0.933 vs 0.931, better in 7 of 7; aerial miss −4.9 → 0.0 pp |
 | Passes: pressure not in the model | Reported, not used in `p_success` | Pressed passers choose shorter passes into contested space, which the target control already sees; the gain on top is 0.3% | Same script: −0.0009 log loss |
 | Ball path law | Air drag 0.016·v², plus on the ground 6 m/s² skidding, then 1 m/s² rolling from 60% of the starting speed; no bounce | Measured, physically meaningful, best predictor | `analysis/ball_path_laws.py`: lowest median error in 7 of 7 matches; over-predicts slow rolling balls after 2 s |
+| First touch: arrival spread | 0.45 s as the standard deviation of arrival time (logistic scale 0.25 s), Spearman's convention | Along a path the curve's tails accumulate; the wider pitch-control curve let unreachable defenders win | Defender 10 m from the passer, 4 m off the line: 8% instead of 42% |
+| First touch: passer | Excluded from taking his own pass | A slow ball could be "caught up" by the passer | `test_the_passer_is_left_out_when_not_eligible` |
 | Launch: kick frame | Impulse: largest change of the ball's velocity vector within ±3 frames of the synced kick | Speed alone misses one-touch passes | Within 1 frame of the sync for 91% of passes |
 | Launch: velocity | Straight line through the next 6 frames (0.24 s) | A curve extrapolated to the foot is noisy | Window shifted 1 frame: ≤ 0.6 vs 1.7 m/s (p90) |
 | Launch: height | Ballistic or ground fit, whichever fits better | Adding gravity to a rolling ball invents lift | `test_launch_velocity_*` |
