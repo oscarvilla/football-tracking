@@ -43,7 +43,8 @@ from football_tracking.parse import match_info
 from football_tracking.space_control import ZONES
 
 COMPARISON_DIR = "comparison"
-PASS_COLS = ["n_passes", "completion_pct", "expected_pct", "above_expected_pp", "under_pressure_pct"]
+PASS_COLS = ["n_passes", "completion_pct", "expected_pct", "above_expected_pp", "under_pressure_pct",
+             "pressed_above_expected_pp", "median_time_to_pressure_s", "aerial_pct"]
 SHAPE_COLS = ["width", "length", "line_height", "centroid_x"]
 POINTS = {"W": 3, "D": 1, "L": 0}
 

@@ -32,6 +32,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `pass_calibration.py` | Is pitch control a calibrated pass probability? Logged vs synced frames, logged vs tracked targets | `data/processed/<match>` (after a 25 fps pipeline run) |
 | `pass_calibration_multi.py` | Which recalibration generalises? Shift vs Platt, leave-one-match-out | `data/outputs/` with `passes.parquet` per match |
 | `pass_flight_time.py` | Does the ball's flight time improve the pass model? Hard and soft forms, nested leave-one-match-out | `data/processed/` (kick frames only) + `data/outputs/` |
+| `pass_pressure.py` | Pressure on the passer: does it lower success, change the choice, improve the model? Also tests the aerial curve | `data/processed/` (kick frames) + `data/outputs/` |
 | `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
 Example:
@@ -97,6 +98,13 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
   (-5.1 pp vs -1.7). Not adopted. The long-pass miss is aerial balls: peak
   ball_z > 2 m passes are over-rated by 2-9 pp at every length, ground passes
   under-rated by 1.5-3 pp.
+- **Pressure and aerial passes** (`pass_pressure.py`, 5,814 passes): completion
+  falls from 85.5% (>= 2 s to pressure) to 73.8% (< 1 s), and the model already
+  expects it, because pressed passers play shorter (9.6 vs 20.3 m) into
+  contested space (target control 0.59 vs 0.84). time_to_pressure_s correlates
+  0.97 with the nearest-opponent distance. A separate calibration curve for
+  aerial passes: held-out log loss 0.277 -> 0.269, AUC 0.931 -> 0.933, better in
+  7 of 7; adopted. Pressure on top: -0.0009; not adopted.
 - **Event sync on J03WMX / J03WN1:** 96.4% / 95.7% of starts and 94.5% /
   91.7% of receptions within 2 frames on raw DFL events.
 

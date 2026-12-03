@@ -10,7 +10,7 @@ model never sees the passes it is judged on.
 Candidates for p = the passing team's control at the target:
   raw        p as it is
   fixed      sigmoid(logit(p) + 1.275): the original project's bias, fitted on
-             unsynced passes (the pipeline's current p_success)
+             unsynced passes (the pipeline's p_success before Platt)
   bias       sigmoid(logit(p) + b), b refitted on the other synced matches
   platt      sigmoid(a * logit(p) + b), slope and shift refitted
 

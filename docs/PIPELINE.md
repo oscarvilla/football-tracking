@@ -524,14 +524,27 @@ travelling.
 Per pass (`passes.parquet`, one row per synced DFL `PASS` event):
 - **Where:** `start_x/y` is the ball at the kick and `end_x/y` the ball at
   the receive frame; also `length_m` and `duration_s`.
-- **Pressure on the passer:** `nearest_opponent_m` at the kick, and
-  `opponents_within_radius`, the opponents within `PRESSURE_RADIUS_M` = 3 m
-  (about one stride, a convention). `under_pressure` is nearest ≤ 3 m.
+- **Height:** `peak_ball_z_m`, the highest the ball got between kick and
+  reception, and `aerial` = above 2 m (`config.AERIAL_HEIGHT_M`): a lofted pass.
+- **Pressure on the passer**, all at the kick frame:
+  - `nearest_opponent_m`, and `opponents_within_radius` within
+    `PRESSURE_RADIUS_M` = 3 m (about one stride, a convention).
+    `under_pressure` is nearest ≤ 3 m. Plain geometry.
+  - `time_to_pressure_s`: the fastest opponent's time to reach the ball,
+    from the time-to-intercept model pitch control is built on. It knows
+    speed, running direction and reaction time: "how long did the passer
+    have?" An opponent standing on the ball still needs the 0.525 s
+    reaction time, so that is the floor.
+  - `control_at_passer`: the passing team's pitch control where the ball
+    is. ~1: the passer is in his team's space; ~0.5: contested.
 - **Pass probability:** `control_at_target` is the passing team's pitch
   control at the kick frame, at the point where the ball was received or won.
   It is the same physics model as space control: "if the ball goes there,
   who gets there first?" `p_success` is that value calibrated as a
-  probability, `sigmoid(2.346 · logit(p) + 0.952)` (see below).
+  probability, with one curve for ground passes and one for aerial passes
+  (see below):
+  - ground: `sigmoid(2.728 · logit(p) + 1.246)`
+  - aerial: `sigmoid(1.572 · logit(p) + 0.433)`
 - **Label:** `completed` is True for COMPLETE and False for INCOMPLETE (an
   opponent won it). OUT passes are kept but unlabelled, because nobody won them.
 
@@ -547,7 +560,9 @@ not a judgement of the decision.
 - `expected_pct`, the mean `p_success`: what an average passer would
   complete from the same situations;
 - `above_expected_pp`, the gap between the two in points;
-- `under_pressure_pct`.
+- `under_pressure_pct`, and `pressed_above_expected_pp`: the same gap over
+  the under-pressure passes only, "who holds up when closed down";
+- `median_time_to_pressure_s` and `aerial_pct`.
 
 **Does the model work as a probability?** `analysis/pass_calibration.py`
 scores the same 853 labelled passes of J03WPY three ways:
@@ -586,8 +601,8 @@ the seventh, for each match in turn (5,814 synced, labelled passes):
 | **slope + shift (Platt)** | **0.277** | **0.085** | 79.9% | **7 of 7 matches** |
 
 The fitted values barely move between folds (slope 2.30–2.38, shift
-0.91–1.00). Fitted on all seven they are a = 2.346 and b = 0.952, kept in
-`config.PASS_CALIBRATION_SLOPE` / `_SHIFT`. On held-out passes, predicted
+0.91–1.00). Fitted on all seven they are a = 2.346 and b = 0.952 (since
+split into a ground and an aerial curve, below). On held-out passes, predicted
 and actual completion agree within ~7 points in every probability band. The
 original 1.275 now overshoots (84% predicted vs 80% actual): part of what it
 corrected was the timing error that sync removed. It stays in
@@ -636,35 +651,109 @@ peak height in flight (`ball_z` from tracking), all 7 matches:
 A ball in the air is a header or a duel at the landing spot, not a race to
 it, and the model only sees the race. Ground passes are slightly
 *under*-rated at every length. Length mostly stands in for height: long
-passes are aerial. This is the next model improvement (an aerial term in
-the calibration), not flight time.
+passes are aerial. So the fix is an aerial term in the calibration, not
+flight time (next section).
+
+**Pressure on the passer, and the aerial curves.**
+`analysis/pass_pressure.py` computes `time_to_pressure_s`,
+`control_at_passer` and `aerial` for the 5,814 labelled passes of the 7
+matches and asks three questions. The tables were made with the single
+Platt curve, before the aerial split.
+
+*1. Does pressure lower success?* Yes, and the model already expects it:
+
+| Time to pressure | Passes | Completed | Expected | Difference |
+|---|---|---|---|---|
+| < 1 s | 195 | 73.8% | 75.9% | −2.0 pp |
+| 1–1.25 s | 709 | 79.5% | 78.6% | +0.9 pp |
+| 1.25–1.5 s | 1,333 | 77.4% | 78.6% | −1.2 pp |
+| 1.5–2 s | 1,861 | 77.2% | 77.3% | −0.1 pp |
+| ≥ 2 s | 1,716 | 85.5% | 84.6% | +0.9 pp |
+
+The median pass gives the passer 1.6 s. In this data the kinematic
+measure carries the same information as the plain distance (correlation
+0.97): an opponent who can close down fast is, almost always, simply close.
+
+*2. Why does the model already expect it?* Because pressure changes the
+choice of pass:
+
+| Time to pressure | Median length | Aerial | Median control at target | Median control at passer |
+|---|---|---|---|---|
+| < 1 s | 9.6 m | 23% | 0.59 | 0.39 |
+| 1.5–2 s | 16.3 m | 24% | 0.66 | 0.61 |
+| ≥ 2 s | 20.3 m | 31% | 0.84 | 0.90 |
+
+A pressed passer plays half as far, into space that is contested. The model
+scores the target, so it sees the harder pass. Within the same `p_success`
+band there is a small residual effect on risky passes (rated ≤ 0.8): the
+most pressed complete 6–9 points fewer than expected, the least pressed
+1–3 more. On safe passes (rated > 0.95) pressure makes no difference.
+
+*3. Does anything improve the model?* Logistic regressions on
+`logit(control_at_target)` plus each candidate, fitted on six matches and
+scored on the seventh:
+
+| Model | Log loss | Brier | ROC-AUC | Better in |
+|---|---|---|---|---|
+| single curve (before) | 0.2772 | 0.0849 | 0.9310 | — |
+| + pressure | 0.2772 | 0.0848 | 0.9311 | 6 of 7 |
+| + control at passer | 0.2774 | 0.0850 | 0.9309 | 1 of 7 |
+| + aerial, same slope | 0.2740 | 0.0846 | 0.9320 | 5 of 7 |
+| **+ aerial, own curve (adopted)** | **0.2692** | **0.0840** | **0.9332** | **7 of 7** |
+| + aerial own curve + pressure | 0.2683 | 0.0837 | 0.9336 | 6 of 7 vs the adopted one |
+
+The aerial curve is adopted: better on every measure and in every match,
+and the aerial miss goes from −4.9 to 0.0 points (ground passes from +1.7
+to 0.0). Fitted on all 7 matches: ground `sigmoid(2.728 · logit(p) + 1.246)`,
+aerial `sigmoid(1.572 · logit(p) + 0.433)`, in `config.PASS_CALIBRATION`.
+The aerial curve is flatter (the race to the spot matters less when the
+ball lands in a duel) and lower (lofted passes are harder).
+
+Pressure on top passes the "log loss and AUC both improve" rule only on
+paper: −0.0009 log loss (0.3%) for one more input. It stays out of the
+model and in the tables, where it describes the passes. A minimum gain
+belongs in the rule from now on. Passer control adds nothing.
 
 J03WPY:
 
-| team | passes | completion | expected | above expected | under pressure |
-|---|---|---|---|---|---|
-| home (Düsseldorf) | 577 | 85.8% | 84.1% | +1.7 pp | 32.1% |
-| away (Nürnberg) | 276 | 73.9% | 72.9% | +1.0 pp | 43.8% |
+| team | passes | completion | expected | above expected | under pressure | above expected, pressed | aerial |
+|---|---|---|---|---|---|---|---|
+| home (Düsseldorf) | 577 | 85.8% | 84.5% | +1.3 pp | 32.1% | +0.9 pp | 18.2% |
+| away (Nürnberg) | 276 | 73.9% | 72.7% | +1.2 pp | 43.8% | +0.3 pp | 32.6% |
 
-Nürnberg passed half as often and more often under pressure. Its lower
-completion is explained by harder situations, not worse passing: both teams
-are within 2 points of the model. With the old 1.275 shift, Nürnberg looked
-5.8 points *below* expectation. That was the miscalibration talking. Across
-all 7 matches every team is within ±3 points. The calibration was fitted on
-these matches, so team averages near zero are partly by construction.
-Individual players differ more: on J03WPY, from +13.9 pp (Nürnberger, a
-left back) to −13.5 pp (Mathenia, a goalkeeper, with long kicks the model
-still over-rates).
+Nürnberg passed half as often, more often under pressure and more often in
+the air. Its lower completion is explained by harder situations, not worse
+passing: both teams are within 2 points of the model, also under pressure.
+With the old 1.275 shift, Nürnberg looked 5.8 points *below* expectation.
+That was the miscalibration talking. Across all 7 matches every team is
+within −2.5 to +2.9 points. The calibration was fitted on these matches, so
+team averages near zero are partly by construction.
 
-Tests (`tests/test_passes.py`) check five things:
+Individual players differ more: on J03WPY, from +13.7 pp (Nürnberger, a
+left back) to −12.5 pp (Mathenia, a goalkeeper). The aerial curve moved
+Mathenia only a point (from −13.5). His long kicks are now rated as aerial
+balls, so what is left is his own completion, with the caveat of 35 passes.
+
+Reading the pressed numbers: a team makes 100–250 pressed passes in a
+match, so one team's `pressed_above_expected_pp` has a noise of about
+±3 points. Pooled over all 7 matches, pressed passes are completed 1.3
+points less often than expected (75.1% vs 76.4%, 2,179 passes): the small
+pressure effect the model leaves out.
+
+Tests (`tests/test_passes.py`) check:
 - pressure: nearest opponent and the count within 3 m;
+- time to pressure: a standing opponent 10 m away needs the hand-computed
+  2.60 s; one running away needs longer; a teammate doesn't count;
 - control halfway between two players is 0.5 for either team;
 - control at a player's feet against an opponent 10 m away is 0.981, matching
   a hand calculation of the two arrival times;
 - start, end, length and labels on a two-pass clip, and the summary
   arithmetic;
 - the calibration: a dead heat (0.5) maps to `sigmoid(b)`, the curve is
-  monotonic and NaN stays NaN.
+  monotonic and NaN stays NaN;
+- the aerial curve: lower and flatter than the ground one, and unknown
+  height gives NaN;
+- the peak ball height counts only the frames between kick and reception.
 
 ### Across matches: `compare.py`
 
@@ -679,7 +768,7 @@ uv run python -m football_tracking.compare        # every match in data/outputs/
 | Table | Grain | Columns |
 |---|---|---|
 | `matches.csv` | match | competition, season, matchday, kick-off (UTC), teams, official score, announced formations |
-| `team_match.csv` | match × team | opponent, goals for/against, result (W/D/L), points, `possession_pct`, `players_used`, team `distance_km`, `hsr_m`, `sprint_m`, `top_speed_kmh`, passes: `n_passes`, `completion_pct`, `expected_pct`, `above_expected_pp`, `under_pressure_pct` |
+| `team_match.csv` | match × team | opponent, goals for/against, result (W/D/L), points, `possession_pct`, `players_used`, team `distance_km`, `hsr_m`, `sprint_m`, `top_speed_kmh`, passes: `n_passes`, `completion_pct`, `expected_pct`, `above_expected_pp`, `under_pressure_pct`, `pressed_above_expected_pp`, `median_time_to_pressure_s`, `aerial_pct` |
 | `team_match_phase.csv` | match × team × phase | `width`, `length`, `line_height`, `centroid_x`, `control_<zone>_pct` for whole pitch, defensive, middle, attacking third |
 | `player_match.csv` | match × player | everything in `physical_summary.csv` plus the pass columns |
 
@@ -746,8 +835,12 @@ Numbers are from J03WPY.
 | `space_control_summary.csv` | team × phase × zone | `control_pct` | % of that zone the team would reach first. Home + away = 100 in the same area |
 | `space_control_by_ball_third.csv` | team × phase × ball third × zone | `control_pct` | The same, split by where the ball is |
 | `passes.parquet` | synced pass | `nearest_opponent_m`, `under_pressure` | Pressure on the passer at the kick frame (opponent within 3 m) |
-| | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = that, calibrated as a pass probability (Platt, fitted on 7 matches) |
+| | | `time_to_pressure_s` | Fastest opponent's time to reach the ball at the kick (s); median 1.6, floor 0.525 (reaction time) |
+| | | `control_at_passer` | Passing team's pitch control at the ball: ~1 in own space, ~0.5 contested |
+| | | `aerial`, `peak_ball_z_m` | The ball rose above 2 m between kick and reception |
+| | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = that, calibrated as a pass probability (one curve for ground, one for aerial passes; fitted on 7 matches) |
 | `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
+| | | `pressed_above_expected_pp` | The same gap over passes with an opponent within 3 m: who holds up when closed down |
 | `comparison/team_match.csv` | match × team | `possession_pct` | % of live-ball time in the team's possession phase |
 | | | `distance_km`, `hsr_m`, `sprint_m` | Team totals, substitutes included (`players_used` beside them) |
 | | | `result`, `points`, `goals_for` | From the official score in the match information |
@@ -788,7 +881,10 @@ own goal.
 | Event sync: frame rate | Only at 25 fps | Its windows are counted in frames | — |
 | Passes: frames | Read at the synced kick and receive frames | At the logged time the ball is often already travelling | Synced vs logged: ROC-AUC 0.941 vs 0.854 |
 | Passes: target | Ball position at the receive frame | Where the ball really went (the original used logged/next-event locations) | Part of the AUC gain (0.854 → 0.909 with the target alone) |
-| Passes: probability | Platt scaling, `sigmoid(2.346·logit(p) + 0.952)` | Raw control is too flat as a probability; the original 1.275 shift was fitted on unsynced passes | Leave-one-match-out on 7 matches: log loss 0.277 vs 0.327 for 1.275, better in 7 of 7 |
+| Passes: probability | Platt scaling of the log-odds | Raw control is too flat as a probability; the original 1.275 shift was fitted on unsynced passes | Leave-one-match-out on 7 matches: log loss 0.277 vs 0.327 for 1.275, better in 7 of 7 |
+| Passes: aerial curve | Separate calibration for lofted passes (ball > 2 m) | A lofted ball lands in a duel, which the race-to-the-spot model can't see | `analysis/pass_pressure.py`: log loss 0.269 vs 0.277, AUC 0.933 vs 0.931, better in 7 of 7; aerial miss −4.9 → 0.0 pp |
+| Passes: pressure not in the model | Reported, not used in `p_success` | Pressed passers choose shorter passes into contested space, which the target control already sees; the gain on top is 0.3% | Same script: −0.0009 log loss |
+| Passes: time to pressure | Time to intercept of the fastest opponent, to the ball | Knows running direction and speed, unlike distance | Correlation 0.97 with distance in this data: mostly the same signal |
 | Passes: no ball flight time | Not in the model | Tested: better log loss, but no better ranking, worse Brier, long passes more over-rated | `analysis/pass_flight_time.py`: soft form 0.268 vs 0.277 log loss, AUC 0.931 vs 0.931, Brier 0.086 vs 0.085 |
 | Comparison: source | Gather per-match outputs, recompute nothing but possession share | The comparison can't disagree with the per-match numbers | — |
 | Comparison: score | Official `Result` from the match information | Counts own goals; event goals could miss them | Equal to the goal events in all 7 matches |
@@ -811,15 +907,19 @@ own goal.
   per match) once passes are synced, and with Platt calibration it is a
   usable probability. Nürnberg passed half as often as Düsseldorf and more
   often under pressure (44% vs 32%). Its lower completion matches its harder
-  situations (+1.0 pp vs expected; Düsseldorf +1.7).
+  situations (+1.2 pp vs expected; Düsseldorf +1.3).
 
 ### What the 7 matches say (`data/outputs/comparison/`)
 
 Seven matches is a small sample: these are descriptions, not findings.
 
-- **Passes against expectation:** every team is within ±3 points
-  (−2.9 to +3.0). The calibration was fitted on these passes, so a spread
-  near zero is expected; the team ranking within it is what to watch.
+- **Passes against expectation:** every team is within −2.5 to +2.9
+  points. The calibration was fitted on these passes, so a spread near
+  zero is expected; the team ranking within it is what to watch.
+- **Under pressure:** 8 of 14 team-matches complete fewer pressed passes
+  than expected (−5.3 to +2.8 points). Each value has a noise of about ±3
+  points, so a single match says little about a team; the pooled −1.3
+  points is the real signal.
 - **Possession did not win:** losers averaged more possession than winners
   (53% vs 47%). Düsseldorf's two defeats (Nürnberg 0–1, Kaiserslautern 1–2)
   were its most dominant matches on paper: 62–63% possession, its highest
@@ -829,10 +929,8 @@ Seven matches is a small sample: these are descriptions, not findings.
 
 ### Open questions (not done yet)
 
-- **Aerial passes in the pass model:** balls above 2 m in flight are
-  completed 2–9 points less often than predicted, ground passes 1.5–3
-  points more often. Flight time does not fix it (tested, not adopted). An
-  aerial flag (peak `ball_z`) in the calibration is the candidate.
+- **Model rules:** add a minimum gain to "adopt only if log loss and AUC
+  both improve" (pressure passed it with 0.3%).
 - **The dashboard:** `data/outputs/comparison/` holds the tables it would
   read. Which views and where it runs are still open.
 - **Per-player speed in space control:** use each player's `top_speed_kmh`

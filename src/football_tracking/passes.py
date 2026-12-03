@@ -9,20 +9,43 @@ Per pass, at the KICK frame:
 
     pressure       distance from the passer to the nearest opponent, and how
                    many opponents are within ``PRESSURE_RADIUS_M`` (3 m).
+                   Plain geometry: a defender 4 m away sprinting in and one
+                   2 m away running off count the same.
+    time_to_pressure_s
+                   the fastest opponent's time to reach the ball at the kick
+                   (physics/kinematics.py, the time to intercept that pitch
+                   control is built on). It takes speed, running direction and
+                   reaction time into account: how long the passer had before
+                   someone could get to the ball. An opponent standing right
+                   there still needs the reaction time (0.525 s).
+    control_at_passer
+                   the passing team's pitch control at the ball at the kick:
+                   ~1 = the passer stands in his team's space, ~0.5 = the ball
+                   is contested where he stands.
     control_at_target
                    the passing team's pitch control (physics/, the same model
                    as space control) at the point where the ball was received
                    or intercepted (the ball position at the receive frame).
                    "If the ball goes there, who gets there first?"
-    p_success      control_at_target calibrated as a pass probability:
-                   sigmoid(2.346 * logit(p) + 0.952)  (``calibrate``).
+    aerial         the ball rose above ``AERIAL_HEIGHT_M`` (2 m) between kick
+                   and reception (``peak_ball_z_m``): a lofted pass.
+    p_success      control_at_target calibrated as a pass probability, with
+                   one curve per pass height (``pass_probability``):
+                     ground  sigmoid(2.728 * logit(p) + 1.246)
+                     aerial  sigmoid(1.572 * logit(p) + 0.433)
                    Raw control is too flat as a probability: passes it rates
                    0.6 succeed less often than that, passes it rates 0.85 more.
-                   The SLOPE sharpens the curve, the SHIFT moves it up. Both
-                   were fitted on 5,814 synced passes of 7 matches and checked
-                   match by match (analysis/pass_calibration_multi.py). The
-                   original project's shift-only 1.275 was fitted on
-                   unsynced passes and now overshoots.
+                   The SLOPE sharpens the curve, the SHIFT moves it up. A ball
+                   in the air lands in a duel (a header, a contested first
+                   touch), so the race to the spot matters less (flatter) and
+                   the pass is harder (lower). With one curve for both, aerial
+                   passes were over-rated by 5 points. Fitted on 5,814 synced
+                   passes of 7 matches and checked match by match
+                   (analysis/pass_calibration_multi.py, pass_pressure.py).
+
+Pressure is reported but not in p_success: on top of the aerial curves it
+improved held-out log loss by only 0.3%. A pressed passer mostly chooses
+shorter passes into contested space, and control_at_target already sees that.
 
 The label is ``completed``: True for a COMPLETE pass, False for INCOMPLETE
 (the opponent won it). Passes that went OUT are kept but not labelled, as in
@@ -38,7 +61,8 @@ import jax
 import numpy as np
 import pandas as pd
 
-from football_tracking.config import PASS_CALIBRATION_SHIFT, PASS_CALIBRATION_SLOPE, PRESSURE_RADIUS_M
+from football_tracking.config import AERIAL_HEIGHT_M, PASS_CALIBRATION, PRESSURE_RADIUS_M
+from football_tracking.physics.kinematics import time_to_intercept
 from football_tracking.physics.pitch_control import control_at_point
 from football_tracking.space_control import player_batches
 
@@ -51,7 +75,13 @@ def _control_at(points, batch):
     return jax.vmap(control_at_point)(points, batch)
 
 
-def calibrate(control, slope: float = PASS_CALIBRATION_SLOPE, shift: float = PASS_CALIBRATION_SHIFT):
+@jax.jit
+def _tti_to(points, batch):
+    """(n, slots): every player slot's time to intercept points[i], in the frame of batch[i]."""
+    return jax.vmap(lambda q, b: jax.vmap(time_to_intercept, in_axes=(None, 0))(q, b))(points, batch)
+
+
+def calibrate(control, slope: float, shift: float):
     """Pitch control -> pass-success probability: sigmoid(slope * logit(p) + shift).
 
     Platt scaling: a logistic regression on the log-odds of the raw value. It
@@ -61,6 +91,29 @@ def calibrate(control, slope: float = PASS_CALIBRATION_SLOPE, shift: float = PAS
     """
     p = np.clip(np.asarray(control, dtype=float), 1e-6, 1 - 1e-6)
     return 1 / (1 + np.exp(-(slope * np.log(p / (1 - p)) + shift)))
+
+
+def pass_probability(control, aerial) -> np.ndarray:
+    """p_success: ``calibrate`` with the ground or the aerial curve of
+    ``config.PASS_CALIBRATION``. NaN where control or aerial is NaN."""
+    aerial = np.asarray(aerial, dtype=float)
+    ground = calibrate(control, *PASS_CALIBRATION["ground"])
+    lofted = calibrate(control, *PASS_CALIBRATION["aerial"])
+    return np.where(np.isnan(aerial), np.nan, np.where(aerial == 1, lofted, ground))
+
+
+def peak_ball_height(passes: pd.DataFrame, frames: pd.DataFrame) -> np.ndarray:
+    """Highest ball_z from the kick frame to the receive frame (NaN without a receive frame)."""
+    z = frames.set_index("frame_id")["ball_z"].sort_index()
+    ids, vals = z.index.to_numpy(), z.to_numpy()
+    out = np.full(len(passes), np.nan)
+    for i, (a, b) in enumerate(zip(passes["kick_frame_id"].to_numpy(), passes["receive_frame_id"].to_numpy())):
+        if np.isnan(a) or np.isnan(b):
+            continue
+        seg = vals[np.searchsorted(ids, a):np.searchsorted(ids, b, side="right")]
+        if len(seg) and not np.isnan(seg).all():
+            out[i] = np.nanmax(seg)
+    return out
 
 
 def passing_team_control(passes: pd.DataFrame, positions: pd.DataFrame,
@@ -78,6 +131,25 @@ def passing_team_control(passes: pd.DataFrame, positions: pd.DataFrame,
     control = np.where(sub["team"].to_numpy() == "home", home, 1 - home)
     control[((counts["home"] == 0) | (counts["away"] == 0)).to_numpy()] = np.nan
     out[ok] = control
+    return out
+
+
+def time_to_pressure(passes: pd.DataFrame, positions: pd.DataFrame, frame_col: str = "kick_frame_id",
+                     x_col: str = "start_x", y_col: str = "start_y") -> np.ndarray:
+    """Seconds the fastest opponent needs to reach (x_col, y_col) at ``frame_col``.
+    NaN where the frame or point is missing or no opponent is tracked."""
+    out = np.full(len(passes), np.nan)
+    ok = passes[[frame_col, x_col, y_col]].notna().all(axis=1).to_numpy()
+    if not ok.any():
+        return out
+    sub = passes[ok]
+    keys = pd.DataFrame({"period_id": sub["period_id"].to_numpy(), "frame_id": sub[frame_col].astype(int).to_numpy()})
+    batch, _ = player_batches(positions, keys)
+    tti = np.asarray(_tti_to(sub[[x_col, y_col]].to_numpy(dtype=np.float32), batch), dtype=float)
+    opponent = np.where(sub["team"].to_numpy() == "home", 1, 0)[:, None]
+    is_opp = np.asarray(batch.valid) & (np.asarray(batch.team_id) == opponent)
+    t = np.where(is_opp, tti, np.inf).min(axis=1)
+    out[ok] = np.where(np.isfinite(t), t, np.nan)
     return out
 
 
@@ -100,9 +172,11 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
 
     Columns: who and when (team, player_id, receiver_player_id, spadl_type,
     result, completed, kick/receive frame), where (start = ball at the kick,
-    end = ball at the receive frame, length_m, duration_s), pressure
-    (nearest_opponent_m, opponents_within_radius, under_pressure) and the
-    model (control_at_target, p_success).
+    end = ball at the receive frame, length_m, duration_s, peak_ball_z_m,
+    aerial), pressure
+    (nearest_opponent_m, opponents_within_radius, under_pressure,
+    time_to_pressure_s, control_at_passer) and the model (control_at_target,
+    p_success).
     """
     p = events[(events["event_type"] == "PASS") & events["synced_frame_id"].notna()].copy()
     p = p.rename(columns={"synced_frame_id": "kick_frame_id"})
@@ -117,13 +191,20 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
 
     p = p.join(pressure_on_passer(p, positions), on="event_id")
     p["under_pressure"] = p["nearest_opponent_m"] <= PRESSURE_RADIUS_M
+    p["time_to_pressure_s"] = time_to_pressure(p, positions)
+    p["control_at_passer"] = passing_team_control(p, positions, "kick_frame_id", "start_x", "start_y")
     p["control_at_target"] = passing_team_control(p, positions, "kick_frame_id", "end_x", "end_y")
-    p["p_success"] = calibrate(p["control_at_target"].to_numpy())  # NaN stays NaN
+    peak = peak_ball_height(p, frames)
+    aerial = np.where(np.isnan(peak), np.nan, peak > AERIAL_HEIGHT_M)  # 1.0 / 0.0 / NaN
+    p["peak_ball_z_m"] = peak
+    p["aerial"] = pd.array(aerial, dtype="Float64").astype("boolean")  # NaN -> <NA>
+    p["p_success"] = pass_probability(p["control_at_target"].to_numpy(), aerial)
 
     cols = ["match_id", "event_id", "period_id", "team", "player_id", "receiver_player_id", "spadl_type",
             "result", "completed", "kick_frame_id", "receive_frame_id", "start_x", "start_y", "end_x", "end_y",
-            "length_m", "duration_s", "nearest_opponent_m", "opponents_within_radius", "under_pressure",
-            "control_at_target", "p_success"]
+            "length_m", "duration_s", "peak_ball_z_m", "aerial",
+            "nearest_opponent_m", "opponents_within_radius", "under_pressure",
+            "time_to_pressure_s", "control_at_passer", "control_at_target", "p_success"]
     return p[cols].sort_values(["period_id", "kick_frame_id"], ignore_index=True)
 
 
@@ -137,6 +218,11 @@ def pass_summary(passes: pd.DataFrame, by: str = "team", players: pd.DataFrame |
     above_expected_pp   completion_pct - expected_pct (percentage points):
                      positive = completed more than the situations suggest
     under_pressure_pct  share of passes with an opponent within PRESSURE_RADIUS_M
+    pressed_above_expected_pp   above_expected_pp over the under-pressure passes
+                     only: who holds up when closed down (NaN without any)
+    median_time_to_pressure_s   typical time the fastest opponent needed to reach
+                     the ball at the kick: lower = more closely pressed
+    aerial_pct       share of lofted passes (ball above AERIAL_HEIGHT_M)
     """
     labelled = passes[passes["completed"].notna() & passes["p_success"].notna()]
     g = labelled.groupby(by)
@@ -146,8 +232,12 @@ def pass_summary(passes: pd.DataFrame, by: str = "team", players: pd.DataFrame |
         "expected_pct": g["p_success"].mean() * 100,
         "under_pressure_pct": g["under_pressure"].mean() * 100,
         "median_length_m": g["length_m"].median(),
+        "median_time_to_pressure_s": g["time_to_pressure_s"].median(),
+        "aerial_pct": g["aerial"].mean().astype(float) * 100,
     })
     out["above_expected_pp"] = out["completion_pct"] - out["expected_pct"]
+    pressed = labelled[labelled["under_pressure"].astype(bool)].groupby(by)
+    out["pressed_above_expected_pp"] = (pressed["completed"].mean().astype(float) - pressed["p_success"].mean()) * 100
     out = out[out["n_passes"] >= min_passes].round(1).reset_index()
     if players is not None and by == "player_id":
         out = players[["player_id", "team", "name", "position"]].merge(out, on="player_id")

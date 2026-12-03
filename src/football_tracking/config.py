@@ -67,11 +67,14 @@ PITCH_CONTROL_EVERY_S = 1.0
 # about one stride, so the opponent can reach the ball before or during the kick.
 PRESSURE_RADIUS_M = 3.0
 
-# Pass probability (passes.py): p_success = sigmoid(SLOPE * logit(p) + SHIFT),
-# with p = the passing team's pitch control at the target at the synced kick.
-# Fitted on 5,814 synced passes of all 7 IDSSE matches; leave-one-match-out
-# gave SLOPE 2.30-2.38 and SHIFT 0.91-1.00 and beat the original project's
-# shift-only 1.275 (fitted on unsynced passes) in 7 of 7 held-out matches
-# (log loss 0.277 vs 0.327; analysis/pass_calibration_multi.py).
-PASS_CALIBRATION_SLOPE = 2.346
-PASS_CALIBRATION_SHIFT = 0.952
+# Pass probability (passes.py): p_success = sigmoid(slope * logit(p) + shift),
+# with p = the passing team's pitch control at the target at the synced kick,
+# and one (slope, shift) for ground passes and one for aerial passes (the ball
+# above AERIAL_HEIGHT_M between kick and reception). Fitted on 5,814 synced
+# passes of all 7 IDSSE matches. Leave-one-match-out, against a single curve
+# (2.346, 0.952): log loss 0.269 vs 0.277, ROC-AUC 0.933 vs 0.931, better in
+# 7 of 7 held-out matches (analysis/pass_pressure.py). The aerial curve is
+# flatter and lower: where a lofted ball lands is a duel, so who would get
+# there first matters less, and the pass is harder.
+AERIAL_HEIGHT_M = 2.0
+PASS_CALIBRATION = {"ground": (2.728, 1.246), "aerial": (1.572, 0.433)}
