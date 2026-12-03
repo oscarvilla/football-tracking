@@ -1042,10 +1042,10 @@ in a model: `direction`, `third` and `presser_id` are there to split by it.
 
 J03WPY:
 
-| team | passes | completion | expected | above expected | under pressure | above expected, pressed | aerial |
-|---|---|---|---|---|---|---|---|
-| home (Düsseldorf) | 577 | 85.8% | 84.5% | +1.3 pp | 32.1% | +0.9 pp | 18.2% |
-| away (Nürnberg) | 276 | 73.9% | 72.7% | +1.2 pp | 43.8% | +0.3 pp | 32.6% |
+| team | passes | completion | expected | above expected | under pressure | above expected, pressed | aerial | above expected, at the kick | blocked |
+|---|---|---|---|---|---|---|---|---|---|
+| home (Düsseldorf) | 577 | 85.8% | 84.5% | +1.3 pp | 32.1% | +0.9 pp | 18.2% | +0.5 pp | 1.6% |
+| away (Nürnberg) | 276 | 73.9% | 72.7% | +1.2 pp | 43.8% | +0.3 pp | 32.6% | −0.9 pp | 0.7% |
 
 Nürnberg passed half as often, more often under pressure and more often in
 the air. Its lower completion is explained by harder situations, not worse
@@ -1059,6 +1059,9 @@ Individual players differ more: on J03WPY, from +13.7 pp (Nürnberger, a
 left back) to −12.5 pp (Mathenia, a goalkeeper). The aerial curve moved
 Mathenia only a point (from −13.5). His long kicks are now rated as aerial
 balls, so what is left is his own completion, with the caveat of 35 passes.
+Judged at the kick, Nürnberger stays on top (+11.6) and Mathenia falls to
+−23.7: the at-kick model is too generous on goalkeepers' long kicks (about
+7.5 points over all keepers), so part of that is the model.
 
 Reading the pressed numbers: a team makes 100–250 pressed passes in a
 match, so one team's `pressed_above_expected_pp` has a noise of about
@@ -1174,7 +1177,8 @@ Numbers are from J03WPY.
 | | | `p_success_kick`, `predicted_peak_z_m` | The pass probability judged at the kick, never at where the ball ended (one curve for ground, one for lofted balls, lofted = predicted peak above 2 m). ROC-AUC 0.915 against 0.937 for `p_success` |
 | | | `likely_receiver_id`, `p_likely_receiver` | The teammate most likely to get the ball first: for a failed pass, whom it was probably meant for. Right on 91.5% of completed passes |
 | `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
-| | | `expected_kick_pct`, `above_expected_kick_pp` | The same against `p_success_kick`: the passes judged as struck, so a failed pass is not judged where it was cut out |
+| | | `expected_kick_pct`, `above_expected_kick_pp` | The same against `p_success_kick`: the passes judged as struck, so a failed pass is not judged where it was cut out. Over the passes the at-kick model scores |
+| | | `blocked_pct` | Passes cut out within 0.16 s of the kick (blocked at the foot): left out of the at-kick gap, so read it beside it. 1.4% of passes |
 | | | `pressed_above_expected_pp` | The same gap over passes with an opponent within 3 m: who holds up when closed down |
 | `comparison/team_match.csv` | match × team | `possession_pct` | % of live-ball time in the team's possession phase |
 | | | `distance_km`, `hsr_m`, `sprint_m` | Team totals, substitutes included (`players_used` beside them) |
@@ -1226,6 +1230,7 @@ own goal.
 | Pass at the kick: physics | Kept over a plain before-the-kick baseline | Where the other players are and how fast they can get there is what the baseline lacks | Same script: log loss −15.3%, AUC 0.906 vs 0.847, 7 of 7 matches |
 | Descriptive: direction at the launch | `direction` from the launch velocity, not from where the ball ended | Known at the kick; the end of a failed pass is where it was cut out | Agrees with the end direction on 95.8% of passes |
 | Descriptive: the lane | Opponents reaching the path before the likely receiver can, expected arrival times | Beyond the receiver, anyone can reach a ball that stops; counting them would measure the pitch, not the lane | `test_opponents_reaching_the_path_before_the_receiver`: the opponent beyond the receiver is not counted |
+| Pass summaries: blocked passes | Reported as `blocked_pct`, left out of the at-kick gap | No flight to measure; leaving them out silently flattered teams that get blocked (Köln: +0.2 where the ball ended, +2.5 at the kick, 10 of its 454 passes blocked) | 97 labelled passes have no `p_success_kick`, 91% of them failed |
 | Pass at the kick: no direction term | Forward / sideways / backward not added to the model | Pressers easing off backward passes shows as ~2 points, but the gain is negligible | `analysis/pass_model_kick.py`: log loss −0.1%, AUC 0.914 vs 0.915, 5 of 7 matches |
 | Pass at the kick: lofted curve | A second, flatter calibration curve when the path's predicted peak is above 2 m | A ball that comes down in a duel is harder than the race to it says | Same script: log loss −5.3%, AUC 0.915 vs 0.906, 7 of 7 matches |
 | First touch: in play | Playable from when the ball is on the pitch until it leaves; a ball starting outside is in play once it comes in | Throw-ins start a few cm beyond the touchline | Passes nobody could reach: 25 → 9 (18 throw-ins were "out" from the start) |
@@ -1266,6 +1271,22 @@ Insights with their evidence are collected in `docs/INSIGHTS.md`.
 - **Passes against expectation:** every team is within −2.5 to +2.9
   points. The calibration was fitted on these passes, so a spread near
   zero is expected; the team ranking within it is what to watch.
+- **The same, judged at the kick** (`above_expected_kick_pp`): −4.9 to
+  +3.1 points. The two judgements agree broadly (correlation 0.62 over the
+  14 team-matches, 0.85 over the 7 players with 150+ passes) and part where
+  passes were cut out from situations that looked easy when struck. Bayer
+  Leverkusen, beaten 0–3 at Bochum: −2.5 points where the ball ended, −4.9
+  at the kick. Its passes looked easier when struck (75.3% expected) than
+  where they ended (72.2%): judging a failed pass at the spot where it was
+  cut out partly excuses it. Kaiserslautern goes the other way (+2.9 → +0.6).
+  Neither gap tells winners from losers here (winners +0.1, losers −0.2 at
+  the kick).
+- **Read the at-kick gap with `blocked_pct`:** passes cut out within
+  0.16 s have no flight to judge and are left out of it (1.4% of passes, up
+  to 2.8% per team). Two known leanings of the at-kick model: about 2 points
+  generous on forward passes, and 7.5 ± 6.6 points generous on goalkeepers'
+  long kicks (223 lofted kicks over 40 m: 47.1% completed, 54.6% expected).
+  It knows who reaches the landing spot first, not the aerial duel there.
 - **Under pressure:** 8 of 14 team-matches complete fewer pressed passes
   than expected (−5.3 to +2.8 points). Each value has a noise of about ±3
   points, so a single match says little about a team; the pooled −1.3
@@ -1279,6 +1300,10 @@ Insights with their evidence are collected in `docs/INSIGHTS.md`.
 
 ### Open questions (not done yet)
 
+- **Blocks and landing duels in the at-kick model:** a body in the line in
+  the first fraction of a second (blocked passes are not scored now), and
+  the aerial duel where a long ball lands (goalkeepers' long kicks are
+  over-rated by ~7.5 points). Each would have to pass the 1% rule.
 - **Model rules:** the first-touch pass model used a minimum gain of 1%
   (step 3b). The older decisions (`p_success`'s curves) predate it; the
   aerial curve passed it (2.9%), pressure would not (0.3%).

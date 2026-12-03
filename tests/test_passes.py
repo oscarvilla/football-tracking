@@ -121,7 +121,7 @@ def test_pass_summary_compares_completion_with_the_model():
                       "p_success": [0.8, 0.4, 0.9], "under_pressure": [True, False, False],
                       "length_m": [10.0, 30.0, 50.0], "time_to_pressure_s": [0.9, 2.1, 1.0],
                       "aerial": pd.array([False, True, True], dtype="boolean"),
-                      "p_success_kick": [0.6, 0.2, 0.9]})
+                      "p_success_kick": [0.6, 0.2, 0.9], "launch_vx": [10.0, 12.0, 8.0]})
     row = passes.pass_summary(p).iloc[0]
     assert row["n_passes"] == 2
     assert row["completion_pct"] == pytest.approx(50.0)
@@ -134,9 +134,29 @@ def test_pass_summary_compares_completion_with_the_model():
     # judged at the kick: expected mean(0.6, 0.2) = 40%, so 10 points above
     assert row["expected_kick_pct"] == pytest.approx(40.0)
     assert row["above_expected_kick_pp"] == pytest.approx(10.0)
+    assert row["blocked_pct"] == pytest.approx(0.0)
     # outputs written before p_success_kick existed: NaN, not an error
     old = passes.pass_summary(p.drop(columns="p_success_kick")).iloc[0]
     assert np.isnan(old["expected_kick_pct"]) and np.isnan(old["above_expected_kick_pp"])
+
+
+def test_passes_blocked_at_the_foot_are_counted_and_left_out_of_the_kick_judgement():
+    """Four labelled passes. One was cut out within 0.16 s (no launch velocity,
+    no p_success_kick): blocked, 25% of passes. The at-kick gap is over the
+    other three: mean(1 - 0.9, 0 - 0.5, 1 - 0.8) = -6.7 points, while
+    completion over all four is 50%. A pass touched at once by a teammate
+    (completed) is not a block."""
+    p = pd.DataFrame({"team": "home", "completed": pd.array([True, False, False, True], dtype="boolean"),
+                      "p_success": [0.9, 0.2, 0.5, 0.8], "under_pressure": False, "length_m": 10.0,
+                      "time_to_pressure_s": 1.5, "aerial": pd.array([False] * 4, dtype="boolean"),
+                      "p_success_kick": [0.9, np.nan, 0.5, 0.8], "launch_vx": [9.0, np.nan, 7.0, 8.0]})
+    row = passes.pass_summary(p).iloc[0]
+    assert row["completion_pct"] == pytest.approx(50.0)
+    assert row["blocked_pct"] == pytest.approx(25.0)
+    assert row["expected_kick_pct"] == pytest.approx(73.3, abs=0.05)
+    assert row["above_expected_kick_pp"] == pytest.approx(-6.7, abs=0.05)
+    p.loc[1, "completed"] = True  # the quick touch was a teammate's: a one-two, not a block
+    assert passes.pass_summary(p).iloc[0]["blocked_pct"] == pytest.approx(0.0)
 
 
 def test_calibration_is_platt_scaling_of_the_log_odds():

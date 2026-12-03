@@ -27,7 +27,7 @@ def _passes():
         "p_success": [0.9, 0.8, 0.4, 0.5, 0.5], "under_pressure": [False, True, False, False, True],
         "length_m": [10.0, 20.0, 30.0, 40.0, 50.0], "time_to_pressure_s": [2.0, 1.0, 2.5, 3.0, 0.8],
         "aerial": pd.array([False, False, True, True, True], dtype="boolean"),
-        "p_success_kick": [0.8, 0.7, 0.3, 0.5, 0.4]})
+        "p_success_kick": [0.8, 0.7, 0.3, 0.5, 0.4], "launch_vx": [10.0, 10.0, 10.0, 10.0, 10.0]})
 
 
 def test_match_info_reads_the_header(tmp_path):

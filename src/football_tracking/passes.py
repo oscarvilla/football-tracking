@@ -578,8 +578,15 @@ def pass_summary(passes: pd.DataFrame, by: str = "team", players: pd.DataFrame |
     expected_kick_pct, above_expected_kick_pp
                      the same comparison with p_success_kick, the pass judged
                      at the kick: a failed pass is not judged where it was cut
-                     out. Over the passes it can score (all but ~0.2%); NaN
-                     for outputs written before it existed.
+                     out. Over the passes the at-kick model can score, which
+                     leaves out the passes blocked at the foot (no flight to
+                     measure, see blocked_pct): above_expected_kick_pp is
+                     completion minus expectation over the same passes, so it
+                     need not equal completion_pct - expected_kick_pct.
+    blocked_pct      share of passes cut out within 0.16 s of the kick, too
+                     soon to measure a launch: blocked at the foot (1.4% of
+                     all labelled passes). Read it next to the at-kick gap.
+                     The kick columns are NaN for outputs written before them.
     """
     labelled = passes[passes["completed"].notna() & passes["p_success"].notna()]
     g = labelled.groupby(by)
@@ -594,12 +601,14 @@ def pass_summary(passes: pd.DataFrame, by: str = "team", players: pd.DataFrame |
     })
     out["above_expected_pp"] = out["completion_pct"] - out["expected_pct"]
     if "p_success_kick" in labelled:
-        kick = labelled.assign(gap=labelled["completed"].astype(float) - labelled["p_success_kick"])
+        kick = labelled.assign(gap=labelled["completed"].astype(float) - labelled["p_success_kick"],
+                               blocked=labelled["launch_vx"].isna() & ~labelled["completed"].astype(bool))
         g_kick = kick.groupby(by)
         out["expected_kick_pct"] = g_kick["p_success_kick"].mean() * 100
         out["above_expected_kick_pp"] = g_kick["gap"].mean() * 100
+        out["blocked_pct"] = g_kick["blocked"].mean() * 100
     else:
-        out["expected_kick_pct"] = out["above_expected_kick_pp"] = np.nan
+        out["expected_kick_pct"] = out["above_expected_kick_pp"] = out["blocked_pct"] = np.nan
     pressed = labelled[labelled["under_pressure"].astype(bool)].groupby(by)
     out["pressed_above_expected_pp"] = (pressed["completed"].mean().astype(float) - pressed["p_success"].mean()) * 100
     out = out[out["n_passes"] >= min_passes].round(1).reset_index()
