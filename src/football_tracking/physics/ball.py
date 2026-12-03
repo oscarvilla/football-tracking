@@ -3,8 +3,8 @@
 Written for this repo (not part of the KineticPitch-JAX copy). The law and
 its numbers were measured on the tracking of the 7 IDSSE matches
 (analysis/ball_flight.py) and chosen because they best predict the tracked
-ball (analysis/ball_path_laws.py: median error 0.4 m after 0.5 s, 0.7-0.9 m
-after 1 s, against 3 m for a ball at constant velocity).
+ball (analysis/ball_path_laws.py: median error 0.2 m after 0.5 s, 0.7-0.9 m
+after 1 s, against 2.5-3 m for a ball at constant velocity).
 
 The ball's horizontal speed v falls because of:
 
