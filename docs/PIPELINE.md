@@ -547,6 +547,12 @@ Per pass (`passes.parquet`, one row per synced DFL `PASS` event):
   - aerial: `sigmoid(1.572 · logit(p) + 0.433)`
 - **Label:** `completed` is True for COMPLETE and False for INCOMPLETE (an
   opponent won it). OUT passes are kept but unlabelled, because nobody won them.
+- **No intended receiver for failed passes.** DFL's `Recipient` is the
+  player who *got* the ball: the teammate on a completed pass, the opponent
+  who won it on a failed one (all 1,217 failed passes of the 7 matches).
+  Who the pass was meant for is not in the data. Guessing it from the
+  ball's direction in the first 0.3 s picks the right teammate on only
+  72–76% of completed passes.
 
 This is the original pitch_control project's definition, with two upgrades:
 the real kick frame instead of the logged time, and the tracked end point
@@ -660,15 +666,24 @@ flight time (next section).
 matches and asks three questions. The tables were made with the single
 Platt curve, before the aerial split.
 
-*1. Does pressure lower success?* Yes, and the model already expects it:
+*1. Does pressure lower success?* Yes, and the model already expects it.
+Expected = mean `p_success` of the current model (ground/aerial curves);
+± is the 95% interval of the completion rate from the band's size alone:
 
-| Time to pressure | Passes | Completed | Expected | Difference |
-|---|---|---|---|---|
-| < 1 s | 195 | 73.8% | 75.9% | −2.0 pp |
-| 1–1.25 s | 709 | 79.5% | 78.6% | +0.9 pp |
-| 1.25–1.5 s | 1,333 | 77.4% | 78.6% | −1.2 pp |
-| 1.5–2 s | 1,861 | 77.2% | 77.3% | −0.1 pp |
-| ≥ 2 s | 1,716 | 85.5% | 84.6% | +0.9 pp |
+| Time to pressure | Passes | Completed | Expected | Difference | Median length | Backward |
+|---|---|---|---|---|---|---|
+| < 1 s | 195 | 73.8% ± 6.2 | 76.6% | −2.8 pp | 9.6 m | 42% |
+| 1–1.25 s | 709 | 79.5% ± 3.0 | 79.3% | +0.3 pp | 12.6 m | 40% |
+| 1.25–1.5 s | 1,333 | 77.4% ± 2.2 | 79.2% | −1.8 pp | 13.8 m | 33% |
+| 1.5–2 s | 1,861 | 77.2% ± 1.9 | 77.5% | −0.3 pp | 16.3 m | 28% |
+| ≥ 2 s | 1,716 | 85.5% ± 1.7 | 83.6% | +1.9 pp | 20.3 m | 22% |
+
+Completion is not a smooth function of pressure. Cut into ten equal bands,
+it is flat at 76–78% from 0.65 s to ~2 s and jumps to 84–86% beyond 2 s
+(nearest opponent ~7 m or more). Within the pressed range players
+compensate: the more pressed, the shorter and more backward the pass. The
+model's expectation is flat there too, so it sees the compensation. The
+"Difference" column is noise: every value is inside its band's interval.
 
 The median pass gives the passer 1.6 s. In this data the kinematic
 measure carries the same information as the plain distance (correlation
