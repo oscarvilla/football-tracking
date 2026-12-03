@@ -87,6 +87,9 @@ def test_player_batches_fill_home_then_away_slots():
     assert (batch.team_id[0, MAX_ROSTER_PER_TEAM:] == 1).all()
     assert batch.vel[0, 0, 0] == 0.0
     assert counts.loc[0].tolist() == [3, 2]
+    ids = space_control.slot_player_ids(positions, frames)
+    assert ids[0, batch.valid[0]].tolist() == ["H0", "H1", "H2", "A0", "A1"]
+    assert (ids[0, ~batch.valid[0]] == None).all()  # noqa: E711 (elementwise on an object array)
 
 
 def test_frames_with_a_short_team_are_skipped():

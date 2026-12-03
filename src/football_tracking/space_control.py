@@ -57,6 +57,19 @@ def sample_frames(frames: pd.DataFrame, every_s: float = PITCH_CONTROL_EVERY_S) 
     return live.groupby([live["period_id"], window]).head(1).sort_values(["period_id", "frame_id"])
 
 
+def _slotted(positions: pd.DataFrame, keys: pd.DataFrame) -> pd.DataFrame:
+    """The tracked players at each frame of ``keys``, with ``f`` (the row of
+    ``keys``) and ``slot``: home 0-13, away 14-27, by player_id within a team."""
+    keys = keys[["period_id", "frame_id"]].reset_index(drop=True)
+    p = positions.merge(keys.reset_index(names="f"), on=["period_id", "frame_id"])
+    p = p.dropna(subset=["x", "y"]).sort_values(["f", "team", "player_id"])
+    p["slot"] = p.groupby(["f", "team"]).cumcount()
+    if (p["slot"] >= MAX_ROSTER_PER_TEAM).any():
+        raise ValueError(f"more than {MAX_ROSTER_PER_TEAM} players of one team in a frame")
+    p["slot"] += p["team"].map(TEAM_ID) * MAX_ROSTER_PER_TEAM
+    return p
+
+
 def player_batches(positions: pd.DataFrame, keys: pd.DataFrame) -> tuple[PlayerBatch, pd.DataFrame]:
     """One ``PlayerBatch`` per frame in ``keys`` (period_id, frame_id), stacked.
 
@@ -66,13 +79,7 @@ def player_batches(positions: pd.DataFrame, keys: pd.DataFrame) -> tuple[PlayerB
     Also returns the number of players per frame and team.
     """
     keys = keys[["period_id", "frame_id"]].reset_index(drop=True)
-    p = positions.merge(keys.reset_index(names="f"), on=["period_id", "frame_id"])
-    p = p.dropna(subset=["x", "y"]).sort_values(["f", "team", "player_id"])
-    p["slot"] = p.groupby(["f", "team"]).cumcount()
-    if (p["slot"] >= MAX_ROSTER_PER_TEAM).any():
-        raise ValueError(f"more than {MAX_ROSTER_PER_TEAM} players of one team in a frame")
-    p["slot"] += p["team"].map(TEAM_ID) * MAX_ROSTER_PER_TEAM
-
+    p = _slotted(positions, keys)
     n, slots = len(keys), 2 * MAX_ROSTER_PER_TEAM
     pos = np.zeros((n, slots, 2), dtype=np.float32)
     vel = np.zeros((n, slots, 2), dtype=np.float32)
@@ -90,6 +97,15 @@ def player_batches(positions: pd.DataFrame, keys: pd.DataFrame) -> tuple[PlayerB
                         tau_react=full(DEFAULT_TAU_REACT), team_id=team_id, valid=valid)
     counts = p.groupby(["f", "team"]).size().unstack("team").reindex(index=range(n), columns=list(TEAM_ID))
     return batch, counts.fillna(0).astype(int)
+
+
+def slot_player_ids(positions: pd.DataFrame, keys: pd.DataFrame) -> np.ndarray:
+    """(n_frames, 28) object array: who is in each slot of ``player_batches``
+    for the same ``keys`` (None where the slot is empty)."""
+    p = _slotted(positions, keys)
+    ids = np.full((len(keys), 2 * MAX_ROSTER_PER_TEAM), None, dtype=object)
+    ids[p["f"].to_numpy(), p["slot"].to_numpy()] = p["player_id"].to_numpy()
+    return ids
 
 
 @jax.jit

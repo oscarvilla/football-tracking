@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from football_tracking import passes
+from football_tracking.physics.ball import ball_path
 
 
 def _positions(frame_id, rows):
@@ -83,7 +84,7 @@ def test_build_passes_reads_start_and_end_from_the_ball_and_labels_outcomes():
         "period_id": 1, "team": "home", "player_id": "H1", "receiver_player_id": ["H2", None, None],
         "spadl_type": ["pass", "pass", "shot"], "result": ["COMPLETE", "OUT", None],
         "synced_frame_id": [10.0, 50.0, 55.0], "receive_frame_id": [35.0, 60.0, np.nan]})
-    got = passes.build_passes(events, frames, pos).set_index("event_id")
+    got = passes.build_passes(events, frames, pos, 105.0, 68.0).set_index("event_id")
     assert list(got.index) == ["p1", "p2"]  # the shot is not a pass
     assert got.loc["p1", "length_m"] == pytest.approx(20.0)
     assert got.loc["p1", "duration_s"] == pytest.approx(1.0)
@@ -93,6 +94,7 @@ def test_build_passes_reads_start_and_end_from_the_ball_and_labels_outcomes():
     assert not got.loc["p1", "under_pressure"]
     assert got.loc["p1", "peak_ball_z_m"] == pytest.approx(0.3)
     assert not got.loc["p1", "aerial"]
+    assert got[["p_teammate_first", "p_nobody"]].isna().all().all()  # 4 frames: no launch velocity, no path
 
 
 def test_pass_summary_compares_completion_with_the_model():
@@ -190,3 +192,70 @@ def test_launch_velocity_needs_four_frames_before_the_touch():
     got = passes.launch_velocity(p, frames)
     assert np.isnan(got.loc[0, "launch_vx"])          # frames 101-103: too few
     assert got.loc[1, "launch_vx"] == pytest.approx(12.0)  # frames 101-105
+
+
+def test_the_path_starts_on_the_launch_line_at_the_middle_of_its_window():
+    """Lofted: (12, 5) m/s and 6 m/s up, kicked at frame 100. The window is
+    frames 101-106, mean time 3.5 frames = 0.14 s: x = 12 x 0.14 = 1.68,
+    y = 0.70, height 6 x 0.14 - 9.81 x 0.14^2 / 2 = 0.744, rising at
+    6 - 9.81 x 0.14 = 4.627 m/s. Along the ground: height and vertical speed 0.
+    A touch at frame 106 shortens the window to 101-105: t0 = 0.12 s."""
+    p = pd.DataFrame({"kick_frame_id": [100.0], "receive_frame_id": [125.0]})
+    lofted = _kicked_ball()
+    got = passes.path_start(p.join(passes.launch_velocity(p, lofted)), lofted).iloc[0]
+    assert got[["t0_s", "x", "y", "z", "vx", "vy", "vz"]].tolist() == pytest.approx(
+        [0.14, 1.68, 0.70, 0.7439, 12.0, 5.0, 4.6266], abs=1e-4)
+    ground = _kicked_ball(vz=0.0)
+    short = pd.DataFrame({"kick_frame_id": [100.0], "receive_frame_id": [106.0]})
+    got = passes.path_start(short.join(passes.launch_velocity(short, ground)), ground).iloc[0]
+    assert got[["t0_s", "x", "z", "vz"]].tolist() == pytest.approx([0.12, 1.44, 0.0, 0.0], abs=1e-6)
+
+
+def _rolling_ball(speed, kick=100, n=260):
+    """Still at the origin until frame `kick`, then a ground pass along +x
+    slowing as physics/ball.py says."""
+    xy, _ = ball_path([0.0, 0.0], 0.0, [speed, 0.0], 0.0, n - kick)
+    x = np.concatenate([np.zeros(kick), np.asarray(xy)[:, 0]])
+    return pd.DataFrame({"frame_id": np.arange(n), "ball_x": x, "ball_y": 0.0, "ball_z": 0.0})
+
+
+def _struck(frames, team, passer):
+    p = pd.DataFrame({"period_id": [1], "team": [team], "player_id": [passer],
+                      "kick_frame_id": [100.0], "receive_frame_id": [np.nan]})
+    return p.join(passes.launch_velocity(p, frames))
+
+
+PROBS = ["p_teammate_first", "p_opponent_first", "p_nobody"]
+
+
+def test_first_touch_at_kick_a_teammate_and_an_opponent_in_mirror_image_split_the_ball():
+    """A 12 m/s ground pass along y = 0. A teammate stands 4 m to one side of
+    the line 15 m on, an opponent on his mirror image, the passer behind the
+    ball. By symmetry they are first with the same chance, and the three
+    probabilities add up to 1."""
+    frames = _rolling_ball(12.0)
+    pos = _positions(100, [("H1", "home", -1, 0), ("H2", "home", 15, 4), ("A1", "away", 15, -4)])
+    got = passes.first_touch_at_kick(_struck(frames, "home", "H1"), frames, pos, 52.5, 34.0).iloc[0]
+    assert got["p_teammate_first"] == pytest.approx(got["p_opponent_first"], abs=1e-5)
+    assert got["p_teammate_first"] > 0.4
+    assert sum(got[PROBS]) == pytest.approx(1.0, abs=1e-5)
+    assert got["likely_receiver_id"] == "H2"
+
+
+def test_first_touch_at_kick_leaves_out_the_passer_and_reads_both_teams_alike():
+    """A slow 5 m/s ground pass stops about 5.5 m on. The passer, 1 m behind
+    the ball, would reach it first, but may not take his own pass: H2, 12 m to
+    the side, is the likely receiver. H0 (far away) sorts before the passer,
+    so a wrong slot would exclude the wrong man. The only opponent cannot
+    get there within the 5 s. Swap home and away: the same answer."""
+    frames = _rolling_ball(5.0)
+    home = _positions(100, [("H0", "home", -40, -30), ("H1", "home", -1, 0), ("H2", "home", 5, 12),
+                            ("A1", "away", 30, -25)])
+    away = _positions(100, [("A0", "away", -40, -30), ("A1", "away", -1, 0), ("A2", "away", 5, 12),
+                            ("H1", "home", 30, -25)])
+    got = passes.first_touch_at_kick(_struck(frames, "home", "H1"), frames, home, 52.5, 34.0).iloc[0]
+    flip = passes.first_touch_at_kick(_struck(frames, "away", "A1"), frames, away, 52.5, 34.0).iloc[0]
+    assert got["likely_receiver_id"] == "H2" and flip["likely_receiver_id"] == "A2"
+    assert got["p_teammate_first"] > 0.95
+    assert got["p_likely_receiver"] == pytest.approx(got["p_teammate_first"], abs=1e-6)
+    assert got[PROBS].tolist() == pytest.approx(flip[PROBS].tolist(), abs=1e-6)

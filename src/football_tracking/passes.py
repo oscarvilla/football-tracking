@@ -48,6 +48,23 @@ Per pass, at the KICK frame:
                    passes of 7 matches and checked match by match
                    (analysis/pass_calibration_multi.py, pass_pressure.py).
 
+First touch at the kick (``first_touch_at_kick``), from what is known when
+the ball is struck: where the untouched ball would go (physics/ball.py, from
+the launch) and who would control it first along the way
+(physics/first_touch.py, the passer excluded):
+
+    p_teammate_first, p_opponent_first, p_nobody
+                   chance that a teammate, an opponent or nobody (out of
+                   play, never reached within 5 s) controls it first; they
+                   add up to 1. Raw, not yet calibrated.
+    likely_receiver_id, p_likely_receiver
+                   the teammate with the highest chance: for a failed pass,
+                   whom it was probably meant for (DFL records only who got
+                   the ball). Right on 91.5% of completed passes.
+
+Unlike p_success it does not look at where the ball ended, so a failed pass
+is not judged at the spot where it was cut out.
+
 Pressure is reported but not in p_success: on top of the aerial curves it
 improved held-out log loss by only 0.3%. A pressed passer mostly chooses
 shorter passes into contested space, and control_at_target already sees that.
@@ -67,14 +84,18 @@ import numpy as np
 import pandas as pd
 
 from football_tracking.config import AERIAL_HEIGHT_M, PASS_CALIBRATION, PRESSURE_RADIUS_M
+from football_tracking.physics.ball import STEP_S, ball_paths
+from football_tracking.physics.first_touch import RATE, REACH_M, SIGMA_ARRIVAL_S, first_touches
 from football_tracking.physics.kinematics import time_to_intercept
 from football_tracking.physics.pitch_control import control_at_point
-from football_tracking.space_control import player_batches
+from football_tracking.space_control import TEAM_ID, player_batches, slot_player_ids
 
 FPS = 25.0
 GRAVITY = 9.81  # m/s^2
 LAUNCH_SEARCH_FRAMES = 3  # the kick is looked for within +-3 frames of the synced kick frame
 LAUNCH_WINDOW_FRAMES = 6  # launch velocity: straight-line fit over the next 6 frames (0.24 s)
+IN_FLIGHT_VZ = 0.5  # m/s: a launch rising faster than this is in flight, otherwise along the ground
+PATH_HORIZON_S = 5.0  # the untouched ball is followed for 5 s (99% of completed passes arrive sooner)
 
 
 @jax.jit
@@ -108,6 +129,19 @@ def pass_probability(control, aerial) -> np.ndarray:
     ground = calibrate(control, *PASS_CALIBRATION["ground"])
     lofted = calibrate(control, *PASS_CALIBRATION["aerial"])
     return np.where(np.isnan(aerial), np.nan, np.where(aerial == 1, lofted, ground))
+
+
+def _ball_track(frames: pd.DataFrame) -> pd.DataFrame:
+    return frames.set_index("frame_id")[["ball_x", "ball_y", "ball_z"]].sort_index()
+
+
+def _launch_window(ball: pd.DataFrame, launch: int, receive: float) -> pd.DataFrame:
+    """The tracked ball over the launch window: the LAUNCH_WINDOW_FRAMES frames
+    after the kick, stopping before the receive frame; untracked frames dropped."""
+    last = launch + LAUNCH_WINDOW_FRAMES
+    if not np.isnan(receive):
+        last = min(last, int(receive) - 1)
+    return ball.loc[launch + 1:last].dropna()
 
 
 def _vertical_speed(t: np.ndarray, z: np.ndarray) -> float:
@@ -148,7 +182,7 @@ def launch_velocity(passes: pd.DataFrame, frames: pd.DataFrame) -> pd.DataFrame:
     The window stops before the receive frame; with fewer than 4 frames left
     (a touch within 0.16 s) the velocity is NaN.
     """
-    f = frames.set_index("frame_id")[["ball_x", "ball_y", "ball_z"]].sort_index()
+    f = _ball_track(frames)
     vx = f["ball_x"].diff().shift(-1) * FPS  # velocity from frame f to f+1
     vy = f["ball_y"].diff().shift(-1) * FPS
     jump = np.hypot(vx - vx.shift(1), vy - vy.shift(1))  # change of velocity at frame f
@@ -163,10 +197,7 @@ def launch_velocity(passes: pd.DataFrame, frames: pd.DataFrame) -> pd.DataFrame:
             continue
         launch = int(search.idxmax())
         row["launch_frame_id"] = launch
-        last = launch + LAUNCH_WINDOW_FRAMES
-        if not np.isnan(receive):
-            last = min(last, int(receive) - 1)
-        seg = f.loc[launch + 1:last].dropna()
+        seg = _launch_window(f, launch, receive)
         if len(seg) < 4:
             continue
         t = (seg.index.to_numpy() - launch) / FPS
@@ -176,6 +207,93 @@ def launch_velocity(passes: pd.DataFrame, frames: pd.DataFrame) -> pd.DataFrame:
     out = pd.DataFrame(rows, index=passes.index)
     out["launch_speed_ms"] = np.hypot(out["launch_vx"], out["launch_vy"])
     out["launch_elevation_deg"] = np.degrees(np.arctan2(out["launch_vz"], out["launch_speed_ms"]))
+    return out
+
+
+def path_start(passes: pd.DataFrame, frames: pd.DataFrame) -> pd.DataFrame:
+    """Where the untouched ball's path starts: the launch fit at the middle of its window.
+
+    Needs the columns of ``launch_velocity``. A straight line fitted by least
+    squares passes through the mean of its points, so the launch line's own
+    point is the ball's mean position at the window's mean time.
+
+    t0_s      that time, in seconds after the kick (0.14 s for a full window)
+    x, y      the ball's mean position over the window
+    vx, vy    launch_vx, launch_vy
+    z, vz     in flight (launch_vz > IN_FLIGHT_VZ): the fitted parabola's
+              height at t0 and launch_vz slowed by gravity since the kick.
+              Along the ground: 0 and 0 (the tracked ball's centre sits about
+              0.1 m up while it rolls; the path model wants it on the grass).
+
+    NaN where the launch velocity is NaN.
+    """
+    ball = _ball_track(frames)
+    cols = ["t0_s", "x", "y", "z", "vx", "vy", "vz"]
+    out = pd.DataFrame(np.nan, index=passes.index, columns=cols)
+    ok = passes[["launch_frame_id", "launch_vx", "launch_vy", "launch_vz"]].notna().all(axis=1)
+    for i, launch, receive, vz0 in zip(passes.index[ok], passes.loc[ok, "launch_frame_id"].astype(int),
+                                       passes.loc[ok, "receive_frame_id"].astype(float), passes.loc[ok, "launch_vz"]):
+        seg = _launch_window(ball, launch, receive)
+        t = (seg.index.to_numpy() - launch) / FPS
+        t0 = t.mean()
+        flying = vz0 > IN_FLIGHT_VZ
+        z = np.mean(seg["ball_z"].to_numpy() + GRAVITY * t ** 2 / 2) - GRAVITY * t0 ** 2 / 2 if flying else 0.0
+        out.loc[i, ["t0_s", "x", "y", "z", "vz"]] = [t0, seg["ball_x"].mean(), seg["ball_y"].mean(), z,
+                                                     vz0 - GRAVITY * t0 if flying else 0.0]
+    out["vx"], out["vy"] = passes["launch_vx"].where(ok), passes["launch_vy"].where(ok)
+    return out
+
+
+def first_touch_at_kick(passes: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataFrame,
+                        half_length: float, half_width: float, sigma: float = SIGMA_ARRIVAL_S,
+                        rate: float = RATE, reach: float = REACH_M,
+                        horizon_s: float = PATH_HORIZON_S) -> pd.DataFrame:
+    """Who would reach the ball first, from what is known when it is struck.
+
+    The ball's path from ``path_start`` (physics/ball.py), the players at the
+    launch frame, and physics/first_touch.py along that path for
+    ``horizon_s``; the passer may not take his own pass. Needs the columns of
+    ``launch_velocity``.
+
+    p_teammate_first    chance that a teammate of the passer controls the ball first
+    p_opponent_first    chance that an opponent does
+    p_nobody            chance that nobody does within ``horizon_s``: it goes
+                        out of play or is never reached. The three add up to 1.
+    likely_receiver_id  the teammate with the highest chance: for a failed
+                        pass, the best guess of whom it was meant for
+    p_likely_receiver   his chance to be first
+
+    NaN (None for the receiver) where the launch velocity is NaN.
+    """
+    out = pd.DataFrame({"p_teammate_first": np.nan, "p_opponent_first": np.nan, "p_nobody": np.nan,
+                        "likely_receiver_id": None, "p_likely_receiver": np.nan}, index=passes.index)
+    start = path_start(passes, frames)
+    ok = start["t0_s"].notna().to_numpy()
+    if not ok.any():
+        return out
+    sub, st = passes[ok], start[ok]
+    keys = pd.DataFrame({"period_id": sub["period_id"].to_numpy(),
+                         "frame_id": sub["launch_frame_id"].astype(int).to_numpy()})
+    batch, _ = player_batches(positions, keys)
+    ids = slot_player_ids(positions, keys)
+    eligible = np.asarray(batch.valid) & (ids != sub["player_id"].to_numpy()[:, None])
+
+    f32 = np.float32
+    path_xy, path_z = ball_paths(st[["x", "y"]].to_numpy(f32), st["z"].to_numpy(f32), st[["vx", "vy"]].to_numpy(f32),
+                                 st["vz"].to_numpy(f32), int(round(horizon_s / STEP_S)))
+    p_player, p_none = first_touches(path_xy, path_z, st["t0_s"].to_numpy(f32), batch, eligible,
+                                     half_length, half_width, sigma, rate, reach)
+    p_player = np.asarray(p_player, dtype=float)
+    mine = np.asarray(batch.team_id) == sub["team"].map(TEAM_ID).to_numpy()[:, None]
+    out.loc[ok, "p_teammate_first"] = (p_player * mine).sum(axis=1)
+    out.loc[ok, "p_opponent_first"] = (p_player * ~mine).sum(axis=1)
+    out.loc[ok, "p_nobody"] = np.asarray(p_none, dtype=float)
+    candidates = np.where(mine & eligible, p_player, -1.0)
+    best = candidates.argmax(axis=1)
+    has = candidates.max(axis=1) >= 0
+    rows = np.arange(len(sub))
+    out.loc[ok, "likely_receiver_id"] = np.where(has, ids[rows, best], None)
+    out.loc[ok, "p_likely_receiver"] = np.where(has, p_player[rows, best], np.nan)
     return out
 
 
@@ -244,7 +362,8 @@ def pressure_on_passer(passes: pd.DataFrame, positions: pd.DataFrame, frame_col:
     return pd.DataFrame({"nearest_opponent_m": g.min(), "opponents_within_radius": g.apply(lambda d: int((d <= radius_m).sum()))})
 
 
-def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataFrame) -> pd.DataFrame:
+def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataFrame,
+                 pitch_length: float, pitch_width: float) -> pd.DataFrame:
     """One row per synced pass (DFL PASS events with a kick frame).
 
     Columns: who and when (team, player_id, receiver_player_id, spadl_type,
@@ -253,8 +372,10 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
     aerial), launch (launch_frame_id, launch_vx/vy/vz, launch_speed_ms,
     launch_elevation_deg), pressure
     (nearest_opponent_m, opponents_within_radius, under_pressure,
-    time_to_pressure_s, control_at_passer) and the model (control_at_target,
-    p_success).
+    time_to_pressure_s, control_at_passer), the model (control_at_target,
+    p_success) and the first touch at the kick (``first_touch_at_kick``:
+    p_teammate_first, p_opponent_first, p_nobody, likely_receiver_id,
+    p_likely_receiver; the pitch size tells when the ball is out).
     """
     p = events[(events["event_type"] == "PASS") & events["synced_frame_id"].notna()].copy()
     p = p.rename(columns={"synced_frame_id": "kick_frame_id"})
@@ -278,13 +399,15 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
     p["peak_ball_z_m"] = peak
     p["aerial"] = pd.array(aerial, dtype="Float64").astype("boolean")  # NaN -> <NA>
     p["p_success"] = pass_probability(p["control_at_target"].to_numpy(), aerial)
+    p = p.join(first_touch_at_kick(p, frames, positions, pitch_length / 2, pitch_width / 2))
 
     cols = ["match_id", "event_id", "period_id", "team", "player_id", "receiver_player_id", "spadl_type",
             "result", "completed", "kick_frame_id", "receive_frame_id", "start_x", "start_y", "end_x", "end_y",
             "length_m", "duration_s", "peak_ball_z_m", "aerial", "launch_frame_id", "launch_vx", "launch_vy",
             "launch_vz", "launch_speed_ms", "launch_elevation_deg",
             "nearest_opponent_m", "opponents_within_radius", "under_pressure",
-            "time_to_pressure_s", "control_at_passer", "control_at_target", "p_success"]
+            "time_to_pressure_s", "control_at_passer", "control_at_target", "p_success",
+            "p_teammate_first", "p_opponent_first", "p_nobody", "likely_receiver_id", "p_likely_receiver"]
     return p[cols].sort_values(["period_id", "kick_frame_id"], ignore_index=True)
 
 

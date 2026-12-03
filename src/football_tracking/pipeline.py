@@ -82,7 +82,7 @@ def run(
     control_by_third = space_control.space_control_summary(control, by=("team", "phase", "ball_third", "zone"))
     print(f"[metrics] space control: {control['frame_id'].nunique():,} surfaces in {time.perf_counter() - t_pc:.0f}s")
     if "synced_frame_id" in events.columns:
-        pass_table = passes.build_passes(events, frames, positions)
+        pass_table = passes.build_passes(events, frames, positions, meta.pitch_length, meta.pitch_width)
         pass_by_team = passes.pass_summary(pass_table)
         pass_by_player = passes.pass_summary(pass_table, by="player_id", players=players, min_passes=20)
     else:  # no event sync (no events, or not 25 fps): no pass metrics

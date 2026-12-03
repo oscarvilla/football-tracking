@@ -31,7 +31,7 @@ frames = pd.read_parquet(f"{proc}/frames.parquet")
 positions = pd.read_parquet(f"{proc}/positions.parquet",
                             columns=["period_id", "frame_id", "player_id", "team", "x", "y", "vx", "vy"])
 
-p = build_passes(events, frames, positions)
+p = build_passes(events, frames, positions, 105.0, 68.0)  # all IDSSE pitches are 105 x 68 m
 p = p[p["completed"].notna()].merge(events[["event_id", "time_s", "x", "y", "end_x", "end_y"]]
                                     .rename(columns={"x": "ev_x", "y": "ev_y", "end_x": "log_end_x", "end_y": "log_end_y"}),
                                     on="event_id")

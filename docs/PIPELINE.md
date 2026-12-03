@@ -552,7 +552,18 @@ Per pass (`passes.parquet`, one row per synced DFL `PASS` event):
   who won it on a failed one (all 1,217 failed passes of the 7 matches).
   Who the pass was meant for is not in the data. Guessing it from the
   ball's direction in the first 0.3 s picks the right teammate on only
-  72–76% of completed passes.
+  72–76% of completed passes; `likely_receiver_id` (below, first touch at
+  the kick) picks him on 91.5%.
+- **First touch at the kick** (`first_touch_at_kick`, step 3 of the
+  trajectory model, see "How the ball travels"): from what is known when
+  the ball is struck, who would control it first?
+  - `p_teammate_first`, `p_opponent_first`, `p_nobody`: the chance that a
+    teammate, an opponent or nobody (out of play, never reached within 5 s)
+    controls the ball first. They add up to 1. Raw model output, not yet
+    calibrated.
+  - `likely_receiver_id`, `p_likely_receiver`: the teammate with the highest
+    chance, and that chance. For a failed pass, the best guess of whom it
+    was meant for.
 
 This is the original pitch_control project's definition, with two upgrades:
 the real kick frame instead of the logged time, and the tracked end point
@@ -832,8 +843,10 @@ path:
 
 1. **Who could be there?** Each player's time to intercept the ball's
    position becomes a probability of being there by then (a logistic curve).
-2. **Can it be played?** Only below 2.5 m (a header) and only on the pitch;
-   once the ball crosses a line it stays out.
+2. **Can it be played?** Only below 2.5 m (a header) and only while in
+   play: once the ball leaves the pitch it stays out. A ball that starts
+   outside the lines, as a throw-in does by a few centimetres, is in play
+   once it comes in.
 3. **Does someone take it?** Players who are there gain control at 4.3 per
    second each; within a step the ball goes to each in proportion to his
    chance of being there.
@@ -876,8 +889,35 @@ Same 5,793 labelled passes for every score (21 passes touched within 0.16 s
 of the kick have no launch velocity and are left out).
 
 Passes that went out of play get a 36% chance that nobody controls the ball,
-other passes 7%. Next (step 3): calibrate it as a probability, fit or check
-the control rate and reach, and validate match by match.
+other passes 7%.
+
+*In the pipeline* (step 3a, `passes.first_touch_at_kick`, new columns in
+`passes.parquet`, listed under Passes above). The path starts on the launch
+line at the middle of its window, 0.14 s after the kick: a straight line
+fitted by least squares passes through the mean of its points, so the
+ball's mean position there is the line's own point. A ball in flight starts
+at the fitted parabola's height; a ball along the ground starts on the
+grass (the tracking puts the ball's centre ~0.1 m up while it rolls). The
+players are those at the launch frame; the path is followed for 5 s (99% of
+completed passes arrive sooner). On all 7 matches:
+
+- Discrimination of `p_teammate_first / (p_teammate_first + p_opponent_first)`,
+  the chance a teammate gets it if someone does: ROC-AUC 0.898
+  (0.882–0.908 per match) on 5,787 labelled passes.
+- `likely_receiver_id` is the actual receiver on 91.5% of 4,662 completed
+  passes (throw-ins 90.5%), against 72–76% from the ball's direction.
+- Throw-ins first came out as "nobody's" every time: the ball starts a few
+  centimetres beyond the touchline and the rule "once out, out" applied
+  before it had ever been in. Fixed (a ball is in play once it comes in):
+  passes that nobody can reach fell from 25 to 9. Those 9 are real limits:
+  5 "passes" measured as launched almost straight up at 13–18 m/s, which
+  the path sends off the pitch, 2 throw-ins, a corner whose curl the model
+  lacks (no spin), and a cross drifting over the touchline. For them the
+  chance "a teammate if someone" is 0/0, undefined.
+
+Next (step 3b): calibrate it as a probability, check the control rate,
+spread and reach, and compare with a plain before-the-kick baseline, match
+by match.
 
 J03WPY:
 
@@ -1005,6 +1045,8 @@ Numbers are from J03WPY.
 | | | `aerial`, `peak_ball_z_m` | The ball rose above 2 m between kick and reception |
 | | | `launch_speed_ms`, `launch_elevation_deg` | How the ball left the foot: mean horizontal speed over the first 0.24 s, and angle above the ground. Median 14.8 m/s and 1° on the ground, 17.2 m/s and 23° lofted |
 | | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = that, calibrated as a pass probability (one curve for ground, one for aerial passes; fitted on 7 matches) |
+| | | `p_teammate_first`, `p_opponent_first`, `p_nobody` | From what is known when the ball is struck: chance that a teammate, an opponent or nobody controls it first (physics ball path + first touch). Add up to 1; not yet calibrated |
+| | | `likely_receiver_id`, `p_likely_receiver` | The teammate most likely to get the ball first: for a failed pass, whom it was probably meant for. Right on 91.5% of completed passes |
 | `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
 | | | `pressed_above_expected_pp` | The same gap over passes with an opponent within 3 m: who holds up when closed down |
 | `comparison/team_match.csv` | match × team | `possession_pct` | % of live-ball time in the team's possession phase |
@@ -1053,6 +1095,8 @@ own goal.
 | Ball path law | Air drag 0.016·v², plus on the ground 6 m/s² skidding, then 1 m/s² rolling from 60% of the starting speed; no bounce | Measured, physically meaningful, best predictor | `analysis/ball_path_laws.py`: lowest median error in 7 of 7 matches; over-predicts slow rolling balls after 2 s |
 | First touch: arrival spread | 0.45 s as the standard deviation of arrival time (logistic scale 0.25 s), Spearman's convention | Along a path the curve's tails accumulate; the wider pitch-control curve let unreachable defenders win | Defender 10 m from the passer, 4 m off the line: 8% instead of 42% |
 | First touch: passer | Excluded from taking his own pass | A slow ball could be "caught up" by the passer | `test_the_passer_is_left_out_when_not_eligible` |
+| First touch: in play | Playable from when the ball is on the pitch until it leaves; a ball starting outside is in play once it comes in | Throw-ins start a few cm beyond the touchline | Passes nobody could reach: 25 → 9 (18 throw-ins were "out" from the start) |
+| First touch at the kick: start | The launch line at the middle of its window (0.14 s); ground balls on the grass; players at the launch frame; 5 s of path | Only what is known when the ball is struck; the start is the fit's own point | ROC-AUC 0.898 on 5,787 passes; likely receiver right on 91.5% of completed passes |
 | Launch: kick frame | Impulse: largest change of the ball's velocity vector within ±3 frames of the synced kick | Speed alone misses one-touch passes | Within 1 frame of the sync for 91% of passes |
 | Launch: velocity | Straight line through the next 6 frames (0.24 s) | A curve extrapolated to the foot is noisy | Window shifted 1 frame: ≤ 0.6 vs 1.7 m/s (p90) |
 | Launch: height | Ballistic or ground fit, whichever fits better | Adding gravity to a rolling ball invents lift | `test_launch_velocity_*` |
