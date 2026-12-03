@@ -1170,7 +1170,7 @@ Numbers are from J03WPY.
 | | | `direction`, `third` | Pass direction at the launch (forward / sideways / backward, 45°) and the third where it starts, seen from the passing team |
 | | | `opponents_nearby`, `_ahead`, `_behind` | Opponents within 5 m of the passer at the kick; ahead = nearer the goal he attacks. Mean 0.82 (0.59 ahead, 0.23 behind) |
 | | | `presser_id` | The fastest opponent to the ball at the kick (the one behind `time_to_pressure_s`) |
-| | | `opponents_reaching_path` | Opponents who could reach the predicted path, where it is playable, before the likely receiver can: the traffic in the lane. 0 on 68% of passes (91% completed), 1 on 14% (60%) |
+| | | `opponents_reaching_path` | Opponents who could reach the predicted path, where it is playable, before the likely receiver can: the traffic in the lane. 0 on 69% of labelled passes (91% completed), 1 on 14% (60%) |
 | | | `p_success_kick`, `predicted_peak_z_m` | The pass probability judged at the kick, never at where the ball ended (one curve for ground, one for lofted balls, lofted = predicted peak above 2 m). ROC-AUC 0.915 against 0.937 for `p_success` |
 | | | `likely_receiver_id`, `p_likely_receiver` | The teammate most likely to get the ball first: for a failed pass, whom it was probably meant for. Right on 91.5% of completed passes |
 | `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
