@@ -27,7 +27,10 @@ fitted on the other six. Three rules, fixed before running this:
      from the launch) only if it passes rule 1's test against one curve.
 
 For information, not a rule: physics and baseline features in one logistic
-regression, and the current model (control where the ball ended) for scale.
+regression; the pass direction at the launch (forward / sideways / backward,
+45 degrees) as a shift on top of the two curves, to see whether pressers
+easing off backward passes is worth modelling; and the current model
+(control where the ball ended) for scale.
 """
 import sys
 import time
@@ -120,6 +123,8 @@ for m in match_ids:
     p["up_pitch"] = towards * p["start_x"]
     p["from_centre"] = p["start_y"].abs()
     p["forwardness"] = towards * p["launch_vx"] / p["launch_speed_ms"]
+    angle = np.degrees(np.arctan2(np.abs(p["launch_vy"]), towards * p["launch_vx"]))
+    p["launch_forward"], p["launch_backward"] = angle <= 45, angle >= 135
     tables.append(p)
     print(f"{m}: {len(p)} passes with a path", flush=True)
 data = pd.concat(tables, ignore_index=True)
@@ -236,6 +241,11 @@ print("\nFor information:")
 preds["combined"] = held_out(standardised(np.column_stack([z_final, X_base])))
 compare("physics + baseline features", preds["combined"], "physics, one curve", held_out(platt(z_final)))
 compare("physics + baseline features", preds["combined"], "physics, two curves", preds["two_curves"])
+two_curve_score = logit(preds["two_curves"])  # held-out two-curve log-odds, shifted by direction out of match
+direction = E[["launch_forward", "launch_backward"]].to_numpy(float)
+preds["direction"] = held_out(lambda tr, te: predict(fit_logistic(np.column_stack([two_curve_score, direction])[tr], y[tr]),
+                                                     np.column_stack([two_curve_score, direction])[te]))
+compare("two curves + direction", preds["direction"], "two curves", preds["two_curves"])
 leaky = E["control_at_target"].to_numpy()
 ok = ~np.isnan(leaky)
 print(f"  current model (control where the ball ended, sees the outcome): AUC {roc_auc(y[ok], leaky[ok]):.3f} "

@@ -957,6 +957,15 @@ loss in at least 5 of 7 matches:
   Adding the baseline's features to the physics gains only 0.3% over the
   two-curve model, better in 3 of 7 matches: the physics already holds what
   they know.
+- **The pass direction is not in the model.** Pressers may ease off a
+  backward pass (less dangerous, and the pressers are often forwards) and
+  chase a forward one harder. Held out, the at-kick model is a little
+  generous on forward passes (65.1% completed, 67.2% expected) and a little
+  harsh on backward ones (96.6% vs 95.1%). As a shift on top of the two
+  curves the direction gains only 0.1% of log loss (AUC 0.914 vs 0.915,
+  5 of 7 matches): not adopted. The physics already sees how each opponent
+  is moving at the kick. Keep the ~2 points in mind when comparing players
+  who pass forward a lot; `direction` (step 4) makes it easy to check.
 - **Lofted balls** get their own, flatter and lower curve, as with
   `p_success`: a ball that comes down in a duel is harder than the race to
   it says. "Lofted" here is predicted from the launch (the path's peak above
@@ -1166,6 +1175,7 @@ own goal.
 | First touch: passer | Excluded from taking his own pass | A slow ball could be "caught up" by the passer | `test_the_passer_is_left_out_when_not_eligible` |
 | First touch: control rate | 9 per second in the pass model, not Spearman's 4.3 (the physics default stays his) | At the slower rate the ball slips past players already there | `analysis/pass_model_kick.py`: held-out log loss −1.9%, AUC 0.906 vs 0.898, 6 of 7 matches; flat between 9 and 13 /s |
 | Pass at the kick: physics | Kept over a plain before-the-kick baseline | Where the other players are and how fast they can get there is what the baseline lacks | Same script: log loss −15.3%, AUC 0.906 vs 0.847, 7 of 7 matches |
+| Pass at the kick: no direction term | Forward / sideways / backward not added to the model | Pressers easing off backward passes shows as ~2 points, but the gain is negligible | `analysis/pass_model_kick.py`: log loss −0.1%, AUC 0.914 vs 0.915, 5 of 7 matches |
 | Pass at the kick: lofted curve | A second, flatter calibration curve when the path's predicted peak is above 2 m | A ball that comes down in a duel is harder than the race to it says | Same script: log loss −5.3%, AUC 0.915 vs 0.906, 7 of 7 matches |
 | First touch: in play | Playable from when the ball is on the pitch until it leaves; a ball starting outside is in play once it comes in | Throw-ins start a few cm beyond the touchline | Passes nobody could reach: 25 → 9 (18 throw-ins were "out" from the start) |
 | First touch at the kick: start | The launch line at the middle of its window (0.14 s); ground balls on the grass; players at the launch frame; 5 s of path | Only what is known when the ball is struck; the start is the fit's own point | ROC-AUC 0.898 on 5,787 passes; likely receiver right on 91.5% of completed passes |
