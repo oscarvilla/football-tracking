@@ -37,6 +37,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `pressure_bands.py` | Completion vs time on the ball: ten equal bands, by pitch third, by direction (`docs/INSIGHTS.md`, insight 1), and by the passer's role (insight 2) | `data/outputs/` with `passes.parquet` per match and `comparison/player_match.csv` |
 | `ball_flight.py` | How does the ball travel? Launch speed and angle, deceleration vs speed on the ground and in the air, gravity check | `data/processed/` + `data/outputs/` |
 | `ball_path_laws.py` | Which law best predicts where an untouched ball goes? None, exponential, measured table, physics, and the `physics/ball.py` module | `data/processed/` + `data/outputs/` |
+| `pass_model_kick.py` | Step 3b: calibrate and validate the pass probability at the kick (refit vs Spearman, physics vs a plain baseline, a lofted curve), leave-one-match-out | `data/processed/` + `data/outputs/`, all 7 matches |
 | `first_touch_check.py` | First check of the before-the-kick pass model (ball path + first touch) on real passes, before calibration | `data/processed/` + `data/outputs/`, all 7 matches |
 | `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
@@ -125,6 +126,11 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
   ROC-AUC 0.895 (0.878-0.904 per match) using only the launch and the players
   at the kick, vs 0.931 for control where the ball ended (sees the outcome),
   0.64 for length alone (same 5,793 passes). Passes that went out: 36% "nobody", others 7%.
+- **Pass probability at the kick** (`pass_model_kick.py`, leave-one-match-out):
+  control rate 9 /s beats Spearman's 4.3 (log loss -1.9%, 6 of 7 matches);
+  the physics beats a plain before-the-kick logistic regression by 15.3% (AUC
+  0.906 vs 0.847, 7 of 7); a lofted curve adds 5.3% (AUC 0.915). For scale,
+  control where the ball ended: AUC 0.933.
 - **Event sync on J03WMX / J03WN1:** 96.4% / 95.7% of starts and 94.5% /
   91.7% of receptions within 2 frames on raw DFL events.
 

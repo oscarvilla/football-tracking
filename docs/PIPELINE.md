@@ -915,9 +915,60 @@ completed passes arrive sooner). On all 7 matches:
   lacks (no spin), and a cross drifting over the touchline. For them the
   chance "a teammate if someone" is 0/0, undefined.
 
-Next (step 3b): calibrate it as a probability, check the control rate,
-spread and reach, and compare with a plain before-the-kick baseline, match
-by match.
+*Calibration and validation* (step 3b, `analysis/pass_model_kick.py`). The
+score is `q = p_teammate_first / (p_teammate_first + p_opponent_first)`, the
+chance a teammate gets the ball if someone does (the label leaves out passes
+that went out). Platt scaling turns it into a probability, as for
+`p_success`. Everything is leave-one-match-out: each match is scored by a
+model fitted on the other six. Three rules were fixed before the run, each
+needing held-out log loss at least 1% lower, AUC not lower, and lower log
+loss in at least 5 of 7 matches:
+
+| Rule | Held-out log loss | AUC | Matches better | Result |
+|---|---|---|---|---|
+| 1. Refit spread, control rate and reach (grid chosen on the 6 training matches in each fold) vs Spearman's values | 0.3048 vs 0.3106 (−1.9%) | 0.906 vs 0.898 | 6 of 7 | **adopted: control rate 9 /s** |
+| 2. Physics vs a plain before-the-kick baseline (also +0.005 AUC) | 0.3048 vs 0.3600 (−15.3%) | 0.906 vs 0.847 | 7 of 7 | **physics kept** |
+| 3. A second curve for lofted balls (predicted peak > 2 m) | 0.2869 vs 0.3029 (−5.3%) | 0.915 vs 0.906 | 7 of 7 | **adopted** |
+
+- **The control rate.** How fast a player who is at the ball takes
+  control of it. Spearman's 4.3 per second means 0.23 s on average; the data
+  prefer 9 per second, 0.11 s. With the slower rate the ball slips past
+  players who are already there, so defenders further along its path get
+  chances they don't have in these matches. The arrival spread (0.45 s) and
+  the reach (2.5 m) stay as they were: every fold chose 0.45 s, and five of
+  seven chose 2.5 m. Held-out log loss by rate: 0.325 at 2 /s, 0.311 at 4.3,
+  0.303 at 9 and at 13, 0.307 at 20, 0.316 at 30. The first grid stopped at
+  9 /s and every fold chose it, so the grid was widened until the best
+  value was inside; the selection stayed within each fold's training matches.
+- **The baseline.** A logistic regression on launch speed, launch
+  elevation, how forward the launch points, where the pass starts (up the
+  pitch, distance from the centre line) and time to pressure. It knows the
+  pass and the passer's situation, but not where the other players are. The
+  physics beats it in every match (AUC 0.891–0.936 against 0.800–0.888).
+  Adding the baseline's features to the physics gains only 0.3% over the
+  two-curve model, better in 3 of 7 matches: the physics already holds what
+  they know.
+- **Lofted balls** get their own, flatter and lower curve, as with
+  `p_success`: a ball that comes down in a duel is harder than the race to
+  it says. "Lofted" here is predicted from the launch (the path's peak above
+  2 m), so it is known at the kick.
+
+Fitted on all 7 matches (q is the first-touch score above):
+
+- ground: `sigmoid(1.182 · logit(q) + 1.272)`
+- lofted: `sigmoid(0.685 · logit(q) + 0.160)`
+
+Held out, the expectation matches completion on ground balls (90.2%
+predicted, 90.2% actual) and lofted ones (51.6% and 51.6%), and within 2.5
+points per match. It is too sure at the low end: passes rated 0–30% complete
+25%, those rated 30–50% complete 35% (900 passes together). AUC 0.915 before
+the kick, against 0.933 for `p_success`, which sees where the ball ended. The
+likely receiver with the new rate is the actual one on 92.5% of completed
+passes. 5,781 of 5,793 labelled passes with a path are scored; for the other
+12 nobody can reach the ball under some setting of the grid.
+
+Next (step 3c): `p_success_kick` in `passes.parquet` and an expectation at
+the kick in the pass summaries.
 
 J03WPY:
 
@@ -1095,6 +1146,9 @@ own goal.
 | Ball path law | Air drag 0.016·v², plus on the ground 6 m/s² skidding, then 1 m/s² rolling from 60% of the starting speed; no bounce | Measured, physically meaningful, best predictor | `analysis/ball_path_laws.py`: lowest median error in 7 of 7 matches; over-predicts slow rolling balls after 2 s |
 | First touch: arrival spread | 0.45 s as the standard deviation of arrival time (logistic scale 0.25 s), Spearman's convention | Along a path the curve's tails accumulate; the wider pitch-control curve let unreachable defenders win | Defender 10 m from the passer, 4 m off the line: 8% instead of 42% |
 | First touch: passer | Excluded from taking his own pass | A slow ball could be "caught up" by the passer | `test_the_passer_is_left_out_when_not_eligible` |
+| First touch: control rate | 9 per second in the pass model, not Spearman's 4.3 (the physics default stays his) | At the slower rate the ball slips past players already there | `analysis/pass_model_kick.py`: held-out log loss −1.9%, AUC 0.906 vs 0.898, 6 of 7 matches; flat between 9 and 13 /s |
+| Pass at the kick: physics | Kept over a plain before-the-kick baseline | Where the other players are and how fast they can get there is what the baseline lacks | Same script: log loss −15.3%, AUC 0.906 vs 0.847, 7 of 7 matches |
+| Pass at the kick: lofted curve | A second, flatter calibration curve when the path's predicted peak is above 2 m | A ball that comes down in a duel is harder than the race to it says | Same script: log loss −5.3%, AUC 0.915 vs 0.906, 7 of 7 matches |
 | First touch: in play | Playable from when the ball is on the pitch until it leaves; a ball starting outside is in play once it comes in | Throw-ins start a few cm beyond the touchline | Passes nobody could reach: 25 → 9 (18 throw-ins were "out" from the start) |
 | First touch at the kick: start | The launch line at the middle of its window (0.14 s); ground balls on the grass; players at the launch frame; 5 s of path | Only what is known when the ball is struck; the start is the fit's own point | ROC-AUC 0.898 on 5,787 passes; likely receiver right on 91.5% of completed passes |
 | Launch: kick frame | Impulse: largest change of the ball's velocity vector within ±3 frames of the synced kick | Speed alone misses one-touch passes | Within 1 frame of the sync for 91% of passes |
@@ -1146,8 +1200,9 @@ Insights with their evidence are collected in `docs/INSIGHTS.md`.
 
 ### Open questions (not done yet)
 
-- **Model rules:** add a minimum gain to "adopt only if log loss and AUC
-  both improve" (pressure passed it with 0.3%).
+- **Model rules:** the first-touch pass model used a minimum gain of 1%
+  (step 3b). The older decisions (`p_success`'s curves) predate it; the
+  aerial curve passed it (2.9%), pressure would not (0.3%).
 - **The dashboard:** `data/outputs/comparison/` holds the tables it would
   read. Which views and where it runs are still open.
 - **Per-player speed in space control:** use each player's `top_speed_kmh`
