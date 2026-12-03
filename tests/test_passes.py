@@ -148,3 +148,45 @@ def test_peak_ball_height_is_the_highest_point_between_kick_and_reception():
     assert got[0] == pytest.approx(6.0)
     assert got[1] == pytest.approx(0.1)
     assert np.isnan(got[2])
+
+
+def _kicked_ball(v_in=(0.0, 0.0), v_out=(12.0, 5.0), vz=6.0, kick=100, n=130):
+    """The ball moves at v_in until frame `kick`, then leaves at v_out with
+    vertical speed vz under gravity (a lofted pass if vz > 0)."""
+    f = np.arange(n)
+    t = np.clip(f - kick, 0, None) / 25
+    before = np.minimum(f - kick, 0) / 25
+    return pd.DataFrame({"frame_id": f, "ball_x": v_in[0] * before + v_out[0] * t,
+                         "ball_y": v_in[1] * before + v_out[1] * t,
+                         "ball_z": np.maximum(vz * t - 9.81 * t ** 2 / 2, 0.0)})
+
+
+def test_launch_velocity_finds_the_kick_and_measures_the_ball_leaving():
+    """Kicked at frame 100 with (12, 5) m/s and 6 m/s upwards; the sync says
+    frame 101. The kick is found at 100, the speed is 13 m/s, the elevation
+    atan(6/13) = 24.8 degrees."""
+    frames = _kicked_ball()
+    p = pd.DataFrame({"kick_frame_id": [101.0], "receive_frame_id": [125.0]})
+    got = passes.launch_velocity(p, frames).iloc[0]
+    assert got["launch_frame_id"] == 100
+    assert got[["launch_vx", "launch_vy", "launch_vz"]].tolist() == pytest.approx([12.0, 5.0, 6.0], abs=1e-6)
+    assert got["launch_speed_ms"] == pytest.approx(13.0)
+    assert got["launch_elevation_deg"] == pytest.approx(np.degrees(np.arctan2(6, 13)))
+
+
+def test_launch_velocity_finds_a_one_touch_kick():
+    """The ball arrives at 10 m/s and leaves at 15 m/s at a right angle: speed
+    barely changes, direction does. Kick at frame 100, sync says 98."""
+    frames = _kicked_ball(v_in=(-10.0, 0.0), v_out=(0.0, 15.0), vz=0.0)
+    p = pd.DataFrame({"kick_frame_id": [98.0], "receive_frame_id": [140.0]})
+    got = passes.launch_velocity(p, frames).iloc[0]
+    assert got["launch_frame_id"] == 100
+    assert got[["launch_vx", "launch_vy", "launch_vz"]].tolist() == pytest.approx([0.0, 15.0, 0.0], abs=1e-6)
+
+
+def test_launch_velocity_needs_four_frames_before_the_touch():
+    frames = _kicked_ball()
+    p = pd.DataFrame({"kick_frame_id": [100.0, 100.0], "receive_frame_id": [104.0, 106.0]})
+    got = passes.launch_velocity(p, frames)
+    assert np.isnan(got.loc[0, "launch_vx"])          # frames 101-103: too few
+    assert got.loc[1, "launch_vx"] == pytest.approx(12.0)  # frames 101-105

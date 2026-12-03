@@ -732,6 +732,71 @@ paper: −0.0009 log loss (0.3%) for one more input. It stays out of the
 model and in the tables, where it describes the passes. A minimum gain
 belongs in the rule from now on. Passer control adds nothing.
 
+**How the ball travels (step 1 of a trajectory model).** The model above
+scores where the ball *ended*, so for a failed pass it looks at the spot
+where the opponent won it. The next model asks a question that comes before
+the outcome: *where would the ball have gone if nobody touched it, and who
+would reach it first along the way?* That needs the ball's physics,
+measured here from tracking rather than assumed (`analysis/ball_flight.py`,
+all 7 matches).
+
+*Launch* (`passes.launch_velocity`, new columns in `passes.parquet`):
+- `launch_frame_id`: the frame of the kick, found as the **impulse**, the
+  frame where the ball's velocity vector changes most within ±3 frames of
+  the synced kick. Speed alone would miss one-touch passes, where the ball
+  arrives about as fast as it leaves. It lands within one frame of the
+  synced kick frame for 91% of passes.
+- `launch_vx/vy`, `launch_speed_ms`: a straight line fitted through the
+  ball's positions over the next 6 frames (0.24 s), i.e. the mean velocity
+  over the first quarter-second. It is ~1 m/s below the speed at contact,
+  because the ball is already slowing, but it is steady: shifting the window
+  by a frame moves it ≤ 0.6 m/s for 90% of passes, against 1.7 m/s for a
+  curve fitted to extrapolate back to the foot.
+- `launch_vz`, `launch_elevation_deg`: the vertical speed at the kick. Two
+  fits of the height compete, a ball in flight (`z + g·t²/2` is a straight
+  line) and a ball on the ground (`z` is). Gravity must not be added for a
+  rolling ball, because the grass holds it up; doing so invented 1.4 m/s of
+  lift on every ground pass (caught by a test).
+
+| Passes | Count | Launch speed (median, p90) | Elevation (median, middle 80%) |
+|---|---|---|---|
+| ground (peak ≤ 2 m) | 4,295 | 14.8, 21.9 m/s | 1°, −1° to 12° |
+| lofted (peak > 2 m) | 1,520 | 17.2, 26.6 m/s | 23°, 13° to 42° |
+
+Passers weight the ball to the distance: ground passes under 10 m leave at
+9.8 m/s, 20–30 m at 19.4 m/s, over 45 m at 24.2 m/s. So the launch speed
+carries the passer's intention, even for a pass that was cut out.
+
+*Deceleration*, measured frame by frame as a function of speed (velocities
+from positions smoothed over 0.2 s; frames within 7 of a kick, touch or
+landing dropped so contact never counts):
+
+| Speed | In the air (horizontal) | Rolling (peak ≤ 0.5 m) | Difference: the grass |
+|---|---|---|---|
+| 4 m/s | 0.5 m/s² | 1.4 m/s² | 0.8 |
+| 6 m/s | 0.8 | 2.0 | 1.2 |
+| 8 m/s | 1.2 | 4.7 | 3.5 |
+| 10 m/s | 1.5 | 7.3 | 5.7 |
+| 14 m/s | 2.7 | 9.0 | 6.3 |
+| 20 m/s | 6.8 | 12.3 | 5.6 |
+
+- **In the air** the ball only fights air drag, which grows with the square
+  of the speed: above 10 m/s the deceleration is about 0.016·v², which
+  means a drag coefficient of ~0.3, the textbook value for a football. The
+  tracking reproduces real physics.
+- **On the ground** there is the same drag plus the grass: about 6 m/s²
+  while the ball is fast, about 1 m/s² once it is slow, switching between 6
+  and 10 m/s. A firmly struck ball first skids, then rolls. For a hollow
+  sphere struck without spin, simple mechanics puts the switch at 60% of the
+  launch speed: for launches of 10–17 m/s, that is 6–10 m/s, as measured.
+- **Height** follows gravity: a parabola fitted to the height of 559 lofted
+  passes, from kick to first landing, gives g = 9.4 m/s² (median; true
+  9.81). The tracked height is noisier than x and y. Median flight 1.56 s.
+
+Step 2 simulates the untouched ball with candidate laws (this skid-then-roll
+physics, the measured table, a single exponential) and keeps the one that
+best predicts the tracked positions.
+
 J03WPY:
 
 | team | passes | completion | expected | above expected | under pressure | above expected, pressed | aerial |
@@ -856,6 +921,7 @@ Numbers are from J03WPY.
 | | | `time_to_pressure_s` | Fastest opponent's time to reach the ball at the kick (s); median 1.6, floor 0.525 (reaction time) |
 | | | `control_at_passer` | Passing team's pitch control at the ball: ~1 in own space, ~0.5 contested |
 | | | `aerial`, `peak_ball_z_m` | The ball rose above 2 m between kick and reception |
+| | | `launch_speed_ms`, `launch_elevation_deg` | How the ball left the foot: mean horizontal speed over the first 0.24 s, and angle above the ground. Median 14.8 m/s and 1° on the ground, 17.2 m/s and 23° lofted |
 | | | `control_at_target`, `p_success` | Passing team's pitch control where the ball ended, at the kick; `p_success` = that, calibrated as a pass probability (one curve for ground, one for aerial passes; fitted on 7 matches) |
 | `pass_summary.csv` / `_players.csv` | team / player (≥ 20 passes) | `completion_pct`, `expected_pct`, `above_expected_pp` | Actual vs model-expected completion from the same situations; positive = better than the situations suggest |
 | | | `pressed_above_expected_pp` | The same gap over passes with an opponent within 3 m: who holds up when closed down |
@@ -902,6 +968,9 @@ own goal.
 | Passes: probability | Platt scaling of the log-odds | Raw control is too flat as a probability; the original 1.275 shift was fitted on unsynced passes | Leave-one-match-out on 7 matches: log loss 0.277 vs 0.327 for 1.275, better in 7 of 7 |
 | Passes: aerial curve | Separate calibration for lofted passes (ball > 2 m) | A lofted ball lands in a duel, which the race-to-the-spot model can't see | `analysis/pass_pressure.py`: log loss 0.269 vs 0.277, AUC 0.933 vs 0.931, better in 7 of 7; aerial miss −4.9 → 0.0 pp |
 | Passes: pressure not in the model | Reported, not used in `p_success` | Pressed passers choose shorter passes into contested space, which the target control already sees; the gain on top is 0.3% | Same script: −0.0009 log loss |
+| Launch: kick frame | Impulse: largest change of the ball's velocity vector within ±3 frames of the synced kick | Speed alone misses one-touch passes | Within 1 frame of the sync for 91% of passes |
+| Launch: velocity | Straight line through the next 6 frames (0.24 s) | A curve extrapolated to the foot is noisy | Window shifted 1 frame: ≤ 0.6 vs 1.7 m/s (p90) |
+| Launch: height | Ballistic or ground fit, whichever fits better | Adding gravity to a rolling ball invents lift | `test_launch_velocity_*` |
 | Passes: time to pressure | Time to intercept of the fastest opponent, to the ball | Knows running direction and speed, unlike distance | Correlation 0.97 with distance in this data: mostly the same signal |
 | Passes: no ball flight time | Not in the model | Tested: better log loss, but no better ranking, worse Brier, long passes more over-rated | `analysis/pass_flight_time.py`: soft form 0.268 vs 0.277 log loss, AUC 0.931 vs 0.931, Brier 0.086 vs 0.085 |
 | Comparison: source | Gather per-match outputs, recompute nothing but possession share | The comparison can't disagree with the per-match numbers | — |

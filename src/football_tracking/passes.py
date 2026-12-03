@@ -29,6 +29,11 @@ Per pass, at the KICK frame:
                    "If the ball goes there, who gets there first?"
     aerial         the ball rose above ``AERIAL_HEIGHT_M`` (2 m) between kick
                    and reception (``peak_ball_z_m``): a lofted pass.
+    launch         how the ball left the foot (``launch_velocity``): the
+                   frame of the kick's impulse, the mean velocity over the
+                   first 0.24 s and the vertical speed at the kick. The pass
+                   as struck, before anyone touches it: the input of the
+                   trajectory model (where would the ball have gone?).
     p_success      control_at_target calibrated as a pass probability, with
                    one curve per pass height (``pass_probability``):
                      ground  sigmoid(2.728 * logit(p) + 1.246)
@@ -67,6 +72,9 @@ from football_tracking.physics.pitch_control import control_at_point
 from football_tracking.space_control import player_batches
 
 FPS = 25.0
+GRAVITY = 9.81  # m/s^2
+LAUNCH_SEARCH_FRAMES = 3  # the kick is looked for within +-3 frames of the synced kick frame
+LAUNCH_WINDOW_FRAMES = 6  # launch velocity: straight-line fit over the next 6 frames (0.24 s)
 
 
 @jax.jit
@@ -100,6 +108,75 @@ def pass_probability(control, aerial) -> np.ndarray:
     ground = calibrate(control, *PASS_CALIBRATION["ground"])
     lofted = calibrate(control, *PASS_CALIBRATION["aerial"])
     return np.where(np.isnan(aerial), np.nan, np.where(aerial == 1, lofted, ground))
+
+
+def _vertical_speed(t: np.ndarray, z: np.ndarray) -> float:
+    """Initial vertical speed: ballistic fit (z + g t^2/2 linear in t) or ground fit
+    (z linear in t), whichever leaves the smaller squared error."""
+    best = None
+    for lifted in (z + GRAVITY * t ** 2 / 2, z):
+        slope, icept = np.polyfit(t, lifted, 1)
+        err = np.sum((lifted - (slope * t + icept)) ** 2)
+        if best is None or err < best[1]:
+            best = (slope, err)
+    return float(best[0])
+
+
+def launch_velocity(passes: pd.DataFrame, frames: pd.DataFrame) -> pd.DataFrame:
+    """How the ball left the foot: the frame it was struck and its velocity just after.
+
+    launch_frame_id   within +-LAUNCH_SEARCH_FRAMES of the synced kick frame,
+                      the frame where the ball's velocity vector changes most:
+                      the impulse of the kick. Speed alone would miss one-touch
+                      passes, where the ball arrives as fast as it leaves.
+    launch_vx/vy      slope of a straight line fitted to the ball's x and y
+                      over the next LAUNCH_WINDOW_FRAMES frames (0.24 s): the
+                      mean velocity over the first quarter-second. The ball is
+                      already slowing, so this is ~1 m/s below the speed at
+                      the instant of contact; the line is steady where a curve
+                      would be noisy (shift the window one frame: <= 0.6 m/s
+                      for 90% of passes, against 1.7 m/s for a quadratic).
+    launch_vz         vertical speed at the instant of the kick. Two fits of
+                      the height, and the one with the smaller error wins:
+                      in flight, z + g t^2 / 2 is a straight line in t (a
+                      ball under gravity); on the ground, z itself is (the
+                      grass holds the ball up, so gravity must not be added:
+                      it would invent ~1.4 m/s of lift on every rolling pass).
+    launch_speed_ms   horizontal speed, hypot(vx, vy)
+    launch_elevation_deg   angle above the ground, atan2(vz, horizontal speed)
+
+    The window stops before the receive frame; with fewer than 4 frames left
+    (a touch within 0.16 s) the velocity is NaN.
+    """
+    f = frames.set_index("frame_id")[["ball_x", "ball_y", "ball_z"]].sort_index()
+    vx = f["ball_x"].diff().shift(-1) * FPS  # velocity from frame f to f+1
+    vy = f["ball_y"].diff().shift(-1) * FPS
+    jump = np.hypot(vx - vx.shift(1), vy - vy.shift(1))  # change of velocity at frame f
+    rows = []
+    for kick, receive in zip(passes["kick_frame_id"].to_numpy(), passes["receive_frame_id"].to_numpy()):
+        row = dict.fromkeys(["launch_frame_id", "launch_vx", "launch_vy", "launch_vz"], np.nan)
+        rows.append(row)
+        if np.isnan(kick):
+            continue
+        search = jump.loc[kick - LAUNCH_SEARCH_FRAMES:kick + LAUNCH_SEARCH_FRAMES].dropna()
+        if search.empty:
+            continue
+        launch = int(search.idxmax())
+        row["launch_frame_id"] = launch
+        last = launch + LAUNCH_WINDOW_FRAMES
+        if not np.isnan(receive):
+            last = min(last, int(receive) - 1)
+        seg = f.loc[launch + 1:last].dropna()
+        if len(seg) < 4:
+            continue
+        t = (seg.index.to_numpy() - launch) / FPS
+        row["launch_vx"] = np.polyfit(t, seg["ball_x"].to_numpy(), 1)[0]
+        row["launch_vy"] = np.polyfit(t, seg["ball_y"].to_numpy(), 1)[0]
+        row["launch_vz"] = _vertical_speed(t, seg["ball_z"].to_numpy())
+    out = pd.DataFrame(rows, index=passes.index)
+    out["launch_speed_ms"] = np.hypot(out["launch_vx"], out["launch_vy"])
+    out["launch_elevation_deg"] = np.degrees(np.arctan2(out["launch_vz"], out["launch_speed_ms"]))
+    return out
 
 
 def peak_ball_height(passes: pd.DataFrame, frames: pd.DataFrame) -> np.ndarray:
@@ -173,7 +250,8 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
     Columns: who and when (team, player_id, receiver_player_id, spadl_type,
     result, completed, kick/receive frame), where (start = ball at the kick,
     end = ball at the receive frame, length_m, duration_s, peak_ball_z_m,
-    aerial), pressure
+    aerial), launch (launch_frame_id, launch_vx/vy/vz, launch_speed_ms,
+    launch_elevation_deg), pressure
     (nearest_opponent_m, opponents_within_radius, under_pressure,
     time_to_pressure_s, control_at_passer) and the model (control_at_target,
     p_success).
@@ -188,6 +266,7 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
     p["length_m"] = np.hypot(p["end_x"] - p["start_x"], p["end_y"] - p["start_y"])
     p["duration_s"] = (p["receive_frame_id"] - p["kick_frame_id"]) / FPS
     p["completed"] = p["result"].map({"COMPLETE": True, "INCOMPLETE": False}).astype("boolean")  # OUT: <NA>
+    p = p.join(launch_velocity(p, frames))
 
     p = p.join(pressure_on_passer(p, positions), on="event_id")
     p["under_pressure"] = p["nearest_opponent_m"] <= PRESSURE_RADIUS_M
@@ -202,7 +281,8 @@ def build_passes(events: pd.DataFrame, frames: pd.DataFrame, positions: pd.DataF
 
     cols = ["match_id", "event_id", "period_id", "team", "player_id", "receiver_player_id", "spadl_type",
             "result", "completed", "kick_frame_id", "receive_frame_id", "start_x", "start_y", "end_x", "end_y",
-            "length_m", "duration_s", "peak_ball_z_m", "aerial",
+            "length_m", "duration_s", "peak_ball_z_m", "aerial", "launch_frame_id", "launch_vx", "launch_vy",
+            "launch_vz", "launch_speed_ms", "launch_elevation_deg",
             "nearest_opponent_m", "opponents_within_radius", "under_pressure",
             "time_to_pressure_s", "control_at_passer", "control_at_target", "p_success"]
     return p[cols].sort_values(["period_id", "kick_frame_id"], ignore_index=True)
