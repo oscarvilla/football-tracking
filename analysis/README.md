@@ -35,6 +35,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `pass_pressure.py` | Pressure on the passer: does it lower success, change the choice, improve the model? Also tests the aerial curve | `data/processed/` (kick frames) + `data/outputs/` |
 | `pressure_bands.py` | Completion vs time on the ball, in ten equal bands and by pitch third (`docs/INSIGHTS.md`, insight 1) | `data/outputs/` with `passes.parquet` per match |
 | `ball_flight.py` | How does the ball travel? Launch speed and angle, deceleration vs speed on the ground and in the air, gravity check | `data/processed/` + `data/outputs/` |
+| `ball_path_laws.py` | Which law best predicts where an untouched ball goes? None, exponential, measured table, physics, and the `physics/ball.py` module | `data/processed/` + `data/outputs/` |
 | `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
 Example:
@@ -113,6 +114,11 @@ uv run python analysis/compare_fps.py data/interim/J03WPY data/processed/J03WPY/
   over 45 m). In the air the ball decelerates ~0.016 v^2 (drag, Cd ~0.3); on the
   ground drag plus ~6 m/s^2 of grass while fast, ~1 m/s^2 when slow (skid, then
   roll). Height parabolas give g = 9.4 m/s^2.
+- **Ball path law** (`ball_path_laws.py`): from the state 0.14 s after the kick,
+  drag + skid-then-roll physics predicts the untouched ball with median error
+  0.2 m at 0.5 s, 0.7-0.9 m at 1 s, 2.4-2.9 m at 2 s; lowest in 7 of 7 matches
+  (constant velocity: 3 m at 1 s). Over-predicts slow rolling balls after 2 s.
+  physics/ball.py reproduces it within 0.03 m.
 - **Event sync on J03WMX / J03WN1:** 96.4% / 95.7% of starts and 94.5% /
   91.7% of receptions within 2 frames on raw DFL events.
 

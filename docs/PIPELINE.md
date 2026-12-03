@@ -796,9 +796,35 @@ landing dropped so contact never counts):
   passes, from kick to first landing, gives g = 9.4 m/s² (median; true
   9.81). The tracked height is noisier than x and y. Median flight 1.56 s.
 
-Step 2 simulates the untouched ball with candidate laws (this skid-then-roll
-physics, the measured table, a single exponential) and keeps the one that
-best predicts the tracked positions.
+*Which law predicts the ball best?* (`analysis/ball_path_laws.py`) Each
+pass starts from its measured state 0.14 s after the kick (the middle of the
+launch window), each candidate law moves it forward in 0.01 s steps, and the
+prediction is compared with the tracked ball at fixed times after the kick,
+while nobody has touched it. The laws' numbers come from the deceleration
+measurements above, not from minimising this error.
+
+| Law | Median error, ground, 0.5 / 1 / 2 s | Lofted, 0.5 / 1 / 2 s | Best in |
+|---|---|---|---|
+| constant velocity | 0.47 / 3.06 / 12.6 m | 0.36 / 2.45 / 11.3 m | — |
+| one exponential per state | 0.20 / 0.79 / 1.89 m | 0.21 / 1.10 / 3.76 m | — |
+| the measured table | 0.20 / 0.79 / 1.86 m | 0.16 / 0.87 / 2.97 m | — |
+| **physics: drag + skid, then roll** | **0.20 / 0.70 / 2.42 m** | **0.16 / 0.87 / 2.88 m** | **7 of 7 matches** |
+
+The physics law is the most accurate overall in every match (median 0.54–0.81
+m over all times and passes) and has four numbers that each mean something.
+Its weakness: ground balls still rolling after 2 s are predicted ~1.5–2.4 m
+too far, where the table does better: real grass slows a slow ball a bit more
+than 1 m/s². Those are the slowest 20% of ground passes, so physics is kept.
+
+It lives in `physics/ball.py` (`ball_path`, `ball_paths` for many passes),
+the first file in `physics/` written for this repo rather than copied. The
+tests check it against closed forms: a 10 m/s ground pass skids 4.52 m and
+rolls 14.22 m more (`ln((a + c·v₀²)/(a + c·v²)) / 2c` for each phase); a
+ball thrown up at 9.81 m/s lands after 2 s; in the air only drag acts
+(`x = ln(1 + c·v₀·t)/c`). Run against the tracking, the module reproduces
+the law's accuracy within 0.03 m.
+
+Next (step 2b): along that path, who reaches the ball first?
 
 J03WPY:
 
@@ -971,6 +997,7 @@ own goal.
 | Passes: probability | Platt scaling of the log-odds | Raw control is too flat as a probability; the original 1.275 shift was fitted on unsynced passes | Leave-one-match-out on 7 matches: log loss 0.277 vs 0.327 for 1.275, better in 7 of 7 |
 | Passes: aerial curve | Separate calibration for lofted passes (ball > 2 m) | A lofted ball lands in a duel, which the race-to-the-spot model can't see | `analysis/pass_pressure.py`: log loss 0.269 vs 0.277, AUC 0.933 vs 0.931, better in 7 of 7; aerial miss −4.9 → 0.0 pp |
 | Passes: pressure not in the model | Reported, not used in `p_success` | Pressed passers choose shorter passes into contested space, which the target control already sees; the gain on top is 0.3% | Same script: −0.0009 log loss |
+| Ball path law | Air drag 0.016·v², plus on the ground 6 m/s² skidding, then 1 m/s² rolling from 60% of the starting speed; no bounce | Measured, physically meaningful, best predictor | `analysis/ball_path_laws.py`: lowest median error in 7 of 7 matches; over-predicts slow rolling balls after 2 s |
 | Launch: kick frame | Impulse: largest change of the ball's velocity vector within ±3 frames of the synced kick | Speed alone misses one-touch passes | Within 1 frame of the sync for 91% of passes |
 | Launch: velocity | Straight line through the next 6 frames (0.24 s) | A curve extrapolated to the foot is noisy | Window shifted 1 frame: ≤ 0.6 vs 1.7 m/s (p90) |
 | Launch: height | Ballistic or ground fit, whichever fits better | Adding gravity to a rolling ball invents lift | `test_launch_velocity_*` |
