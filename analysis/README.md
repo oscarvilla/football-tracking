@@ -33,6 +33,7 @@ systemd-run --user --scope -q -p MemoryMax=2500M -p MemorySwapMax=0 \
 | `pass_calibration_multi.py` | Which recalibration generalises? Shift vs Platt, leave-one-match-out | `data/outputs/` with `passes.parquet` per match |
 | `pass_flight_time.py` | Does the ball's flight time improve the pass model? Hard and soft forms, nested leave-one-match-out | `data/processed/` (kick frames only) + `data/outputs/` |
 | `pass_pressure.py` | Pressure on the passer: does it lower success, change the choice, improve the model? Also tests the aerial curve | `data/processed/` (kick frames) + `data/outputs/` |
+| `pressure_bands.py` | Completion vs time on the ball, in ten equal bands and by pitch third (`docs/INSIGHTS.md`, insight 1) | `data/outputs/` with `passes.parquet` per match |
 | `measure.py` | Wall time and peak RSS of a command (`/usr/bin/time` isn't installed). Not called `timeit.py`: that name shadows the standard library for every script in this folder | any command |
 
 Example:

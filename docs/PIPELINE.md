@@ -684,6 +684,9 @@ it is flat at 76–78% from 0.65 s to ~2 s and jumps to 84–86% beyond 2 s
 compensate: the more pressed, the shorter and more backward the pass. The
 model's expectation is flat there too, so it sees the compensation. The
 "Difference" column is noise: every value is inside its band's interval.
+By pitch third the pattern splits in two: in the attacking third completion
+*falls* as the passer gets freer, because free attackers cross
+(`docs/INSIGHTS.md`, insight 1; `analysis/pressure_bands.py`).
 
 The median pass gives the passer 1.6 s. In this data the kinematic
 measure carries the same information as the plain distance (correlation
@@ -927,6 +930,7 @@ own goal.
 ### What the 7 matches say (`data/outputs/comparison/`)
 
 Seven matches is a small sample: these are descriptions, not findings.
+Insights with their evidence are collected in `docs/INSIGHTS.md`.
 
 - **Passes against expectation:** every team is within −2.5 to +2.9
   points. The calibration was fitted on these passes, so a spread near

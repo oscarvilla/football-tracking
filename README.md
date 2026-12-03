@@ -64,7 +64,7 @@ src/football_tracking/
   pipeline.py    runs the stages in order (CLI)
 tests/           facts the pipeline relies on (run with pytest)
 analysis/        one-off investigations behind the docs (not pipeline stages)
-docs/            PIPELINE.md, the learning guide
+docs/            PIPELINE.md, the learning guide; INSIGHTS.md, what the data shows
 ```
 
 ## Data licence
