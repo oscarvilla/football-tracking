@@ -35,10 +35,8 @@ The passer's pressure is not the pass's difficulty; direction and target
 are. The pass model scores the target, and its expectation tracks almost
 every one of these patterns. One cell sits below it: forward passes under
 pressure from the defensive third complete 58% against 65% expected
-(−7 ± 6 points). It is not a centre-back weakness but a defender one: every
-defensive role falls short there, and pressed defenders fall short
-everywhere, while pressed midfielders and forwards do not (see "Who falls
-short under pressure" below).
+(−7 ± 6 points). It is not a centre-back weakness but a defender one
+(insight 2).
 
 **Evidence.** Time to pressure = the fastest opponent's time to reach the
 ball at the kick (`passes.time_to_pressure_s`). ± = 95% interval of the
@@ -108,39 +106,9 @@ passes in both:
 | middle | sideways | 86.9% ± 3.0 (489) | 97.3% ± 1.6 (372) |
 | attacking | sideways | 74.3% ± 5.1 (284) | 47.8% ± 7.8 (159; 26 m, 77% aerial) |
 
-**Who falls short under pressure.** Split by the passer's line-up role
-(pressed < 1.5 s, free ≥ 2 s; completed vs expected, in points):
-
-| Role | Defensive third, forward, pressed | All passes, pressed | All passes, free |
-|---|---|---|---|
-| centre back | −6.8 ± 9.6 (99; 47% aerial) | −2.6 ± 3.7 (452) | +0.3 ± 1.7 (562) |
-| full back | −11.7 ± 14.8 (43) | −3.3 ± 4.3 (376) | +6.1 ± 4.6 (247) |
-| defensive midfielder | −2.8 ± 13.9 (46) | −2.1 ± 3.3 (566) | +2.0 ± 4.9 (231) |
-| goalkeeper | −21.6 ± 20.2 (21; 49 m, 91% aerial) | −17.4 ± 18.2 (29) | +1.5 ± 3.4 (480) |
-| other (midfield, attack) | +0.3 ± 18.7 (26) | +1.7 ± 2.9 (814) | +2.3 ± 6.5 (196) |
-
-- **Centre backs pass as well as the model expects when they have time:**
-  95.7% completed against 95.5% expected. There is no sign of a general
-  skill gap.
-- **Pressed, every defensive role falls short:** together −2.9 ± 2.1
-  points over 1,423 passes, beyond the noise. Pressed midfielders and
-  forwards are +1.7 ± 2.9.
-- **In the defensive-third forward cell, centre backs are not the worst.**
-  Full backs and goalkeepers fall further below; each role's interval is
-  wide on its own.
-- **What the pressed defenders' forward balls look like:** half go in the
-  air (47% for centre backs, against 17% when free), the hurried long ball
-  rather than the chosen one. The model rates a ball by where it ended, not
-  by how rushed the strike was.
-
-So the shortfall belongs to defenders closed down, of any role, not to
-centre backs as passers.
-
 **Caveats.**
 - 7 matches, 5 of them Düsseldorf's: a description of these games, not a
   law of football.
-- Roles are line-up positions: a substitute counts in the position the
-  line-up lists for him.
 - The "expected" column comes from a calibration fitted on these same
   passes. It shows the model *can* account for the pattern; it is not an
   independent test.
@@ -156,9 +124,100 @@ centre backs as passers.
 **Next.**
 - Per team: does one team pass backward more than another under the same
   pressure?
-- Per position: done for this cell and for pressed vs free (above).
-  Next: per player within a role, once there are more matches.
+- Per position: insight 2.
 - Crosses on their own, using DFL's cross flag.
-- Defensive-third forward passes under pressure: the first-touch model
-  (judged at the kick, not where the ball ended) will tell whether the
-  rushed long ball was a bad choice or a bad strike.
+
+---
+
+## 2. Under pressure, defenders fall short, and they have nowhere back to go
+
+**Claim.** Split by the passer's line-up role:
+
+- **Given time, centre backs complete what the model expects:** 95.7%
+  against 95.5%. There is no sign of a general skill gap.
+- **Pressed, every defensive role falls short:** together 2.9 ± 2.1 points
+  below the model over 1,423 passes, which is beyond the noise. Pressed
+  midfielders and forwards don't fall short.
+- **In that cell** (forward passes under pressure from the defensive third,
+  insight 1), **centre backs aren't the worst.** Full backs and goalkeepers
+  fall further below.
+- **Hurried long balls are part of it.** Pressed centre backs going forward
+  put 47% of their passes in the air, against 17% when free.
+
+**Why: no escape route backward** (the owner's explanation, tested).
+Defenders have few teammates behind them, so under pressure they can't
+play back and must play forward:
+
+- Pressed centre backs have 2.5 teammates behind the ball on average,
+  goalkeepers 0.2, full backs and defensive midfielders ~4.7; midfielders
+  and forwards 7.0.
+- So defenders pass backward less and forward more: centre backs 13%
+  backward and 45% forward, against 28.5% and 26% for midfield and attack.
+- **The fewer the escape routes, the larger the shortfall.** Pressed
+  defenders with 0–1 teammates behind the ball fall 7.7 ± 5.7 points short,
+  with 2–3 behind 3.5 ± 3.6, with 4 or more about 1.
+
+**Only partly: "in the air if no teammate is near".** Pressed defenders do
+put their forward passes in the air more often than midfielders and
+forwards (42% against 35%). But not more so when the nearest teammate is
+far: 46% with one within 8 m, 33–39% at 8–16 m. The shortfall does grow
+with the distance (−3.4 points within 8 m, −5.8 at 8–12 m, −14.1 ± 10.4 at
+12–16 m). A near teammate is not necessarily an open one: the first-touch
+model (`likely_receiver_id`, `p_likely_receiver`) can measure whether an
+open teammate was there.
+
+**Evidence.** Completed vs expected (mean `p_success`), in points; pressed
+= time to pressure < 1.5 s, free ≥ 2 s; ± = 95% interval from the count
+alone.
+
+| Role | Defensive third, forward, pressed | All passes, pressed | All passes, free |
+|---|---|---|---|
+| centre back | −6.8 ± 9.6 (99; 47% aerial) | −2.6 ± 3.7 (452) | +0.3 ± 1.7 (562) |
+| full back | −11.7 ± 14.8 (43) | −3.3 ± 4.3 (376) | +6.1 ± 4.6 (247) |
+| defensive midfielder | −2.8 ± 13.9 (46) | −2.1 ± 3.3 (566) | +2.0 ± 4.9 (231) |
+| goalkeeper | −21.6 ± 20.2 (21; 49 m, 91% aerial) | −17.4 ± 18.2 (29) | +1.5 ± 3.4 (480) |
+| midfield and attack | +0.3 ± 18.7 (26) | +1.7 ± 2.9 (814) | +2.3 ± 6.5 (196) |
+
+Pressed passes, the options at the kick (teammates behind = teammates
+nearer their own goal line than the ball, goalkeeper included):
+
+| Role | Passes | Teammates behind | Nearest teammate | Backward | Forward | Aerial | Completed vs expected |
+|---|---|---|---|---|---|---|---|
+| centre back | 452 | 2.5 | 10.1 m | 13% | 45% | 27% | −2.6 |
+| full back | 376 | 4.6 | 9.2 m | 22% | 39% | 20% | −3.3 |
+| defensive midfielder | 566 | 4.8 | 7.6 m | 22% | 33% | 19% | −2.1 |
+| goalkeeper | 29 | 0.2 | 12.2 m | 0% | 76% | 72% | −17.4 |
+| midfield and attack | 814 | 7.0 | 6.8 m | 28.5% | 26% | 20% | +1.7 |
+
+Pressed defenders (all four defensive roles) by teammates behind the ball:
+
+| Teammates behind | Passes | Backward | Completed | Completed vs expected |
+|---|---|---|---|---|
+| 0–1 | 201 | 13% | 78.6% | −7.7 ± 5.7 |
+| 2–3 | 455 | 20% | 81.3% | −3.5 ± 3.6 |
+| 4–5 | 458 | 20% | 80.3% | −0.8 ± 3.6 |
+| 6+ | 309 | 18% | 72.5% | −1.8 ± 5.0 |
+
+**Caveats.**
+- 7 matches, 5 of them Düsseldorf's: a description of these games.
+- Roles are line-up positions: a substitute counts in the position the
+  line-up lists for him.
+- "Expected" comes from a calibration fitted on these same passes, so the
+  gaps of all roles together are near zero by construction: the defenders'
+  shortfall is mirrored by the others' small surplus.
+- `p_success` judges a pass where it ended. A rushed long ball cut out far
+  away is judged at that spot.
+- Few passes per cell for goalkeepers and for isolated defenders: the
+  direction of the pattern is clearer than its size.
+
+**Reproduce.** `uv run python analysis/pressure_bands.py data/outputs`
+(role table, section 5) and
+`uv run python analysis/pressed_defenders.py data/processed data/outputs`
+(options at the kick).
+
+**Next.**
+- Was an *open* teammate there? The first-touch model's chance for the best
+  teammate at the kick, for pressed defenders: rushed choice or no choice?
+- Judge the same passes at the kick (step 3 of the trajectory model), not
+  where they ended.
+- Per team: do some teams leave their defenders without a way back?
